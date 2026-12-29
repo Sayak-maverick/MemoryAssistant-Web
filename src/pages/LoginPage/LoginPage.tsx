@@ -1,213 +1,250 @@
-/**
- * LoginPage.tsx - Login and Sign Up page for web app
- *
- * This is the WEB VERSION of LoginScreen.kt from Android.
- *
- * Key React concepts used here:
- * - useState: Manages component state (like remember + mutableStateOf in Compose)
- * - useEffect: Runs code when component mounts or state changes
- * - Event handlers: onClick, onChange, onSubmit
- * - Conditional rendering: {condition && <Component />}
- * - Form handling: Prevents default submit, validates input
- */
-
 import React, { useState } from 'react';
 import { signUp, signIn } from '../../services/auth.service';
+import {
+  BrandLogoIcon,
+  CameraIcon,
+  CloudIcon,
+  EyeIcon,
+  EyeOffIcon,
+  MapPinIcon,
+  MicIcon,
+  SparklesIcon,
+} from '../../components/Icons/Icons';
 import './LoginPage.css';
 
-/**
- * Props for LoginPage component
- *
- * onLoginSuccess: Callback function called when login succeeds
- * Similar to the Kotlin version, but using TypeScript
- */
 interface LoginPageProps {
   onLoginSuccess: () => void;
+  onContinueOffline: () => void;
 }
 
-/**
- * LoginPage component
- *
- * Displays a form for users to sign in or sign up.
- *
- * @param onLoginSuccess - Function to call when login succeeds
- */
-const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
-  /**
-   * STATE MANAGEMENT with useState
-   *
-   * useState is React's way to manage component state
-   * Similar to remember + mutableStateOf in Jetpack Compose
-   *
-   * Syntax: const [value, setValue] = useState(initialValue)
-   * - value: current state value
-   * - setValue: function to update the state
-   */
-
-  // Email and password fields
+const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, onContinueOffline }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-
-  // Error message to display (null = no error)
+  const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  // Loading state (true = showing spinner)
   const [isLoading, setIsLoading] = useState(false);
-
-  // Track if we're in "Sign Up" mode or "Sign In" mode
   const [isSignUpMode, setIsSignUpMode] = useState(false);
 
-  /**
-   * Handle form submission
-   *
-   * This is an async function because we call the auth service (async operations)
-   *
-   * @param e - Form submit event
-   */
   const handleSubmit = async (e: React.FormEvent) => {
-    /**
-     * Prevent default form behavior
-     *
-     * By default, forms reload the page when submitted.
-     * preventDefault() stops this - we want to handle it ourselves.
-     */
     e.preventDefault();
-
-    // Clear any previous errors
     setErrorMessage(null);
 
-    // Validate inputs
     if (!email.trim() || !password.trim()) {
-      setErrorMessage('Please fill in all fields');
+      setErrorMessage('Please enter both your email address and password.');
       return;
     }
 
     if (password.length < 6) {
-      setErrorMessage('Password must be at least 6 characters');
+      setErrorMessage('Password must be at least 6 characters.');
       return;
     }
 
-    // Start loading
     setIsLoading(true);
-
     try {
-      /**
-       * Call the auth service
-       *
-       * await - waits for the async function to complete
-       * Like coroutines in Kotlin, but built into JavaScript
-       */
       if (isSignUpMode) {
-        // Sign up new user
-        await signUp(email, password);
+        await signUp(email.trim(), password);
       } else {
-        // Sign in existing user
-        await signIn(email, password);
+        await signIn(email.trim(), password);
       }
-
-      // Success! Call the callback
       onLoginSuccess();
     } catch (error: any) {
-      /**
-       * Handle errors
-       *
-       * The auth service already converts Firebase errors to friendly messages
-       * We just display them here
-       */
-      setErrorMessage(error.message || 'Authentication failed');
+      setErrorMessage(error.message || 'Authentication failed. Please try again.');
     } finally {
-      /**
-       * finally block - runs whether try succeeds or fails
-       *
-       * We always want to stop loading, even if there's an error
-       */
       setIsLoading(false);
     }
   };
 
-  /**
-   * Toggle between Sign In and Sign Up modes
-   */
-  const toggleMode = () => {
-    setIsSignUpMode(!isSignUpMode);
-    setErrorMessage(null); // Clear errors when switching
+  const switchMode = (signUpMode: boolean) => {
+    setIsSignUpMode(signUpMode);
+    setErrorMessage(null);
   };
 
-  /**
-   * RENDER - Return the JSX (UI)
-   *
-   * This looks like HTML, but it's JSX - JavaScript XML
-   * Similar to Composable functions in Jetpack Compose
-   */
   return (
-    <div className="login-page">
-      <div className="login-container">
-        {/* Title */}
-        <h1 className="login-title">
-          {isSignUpMode ? 'Create Account' : 'Welcome Back'}
-        </h1>
-        <p className="login-subtitle">
-          {isSignUpMode ? 'Sign up to get started' : 'Sign in to continue'}
-        </p>
-
-        {/* Login Form */}
-        <form onSubmit={handleSubmit} className="login-form">
-          {/* Email Input */}
-          <div className="form-group">
-            <label htmlFor="email">Email</label>
-            <input
-              type="email"
-              id="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Enter your email"
-              disabled={isLoading}
-              required
-            />
+    <div className="auth-shell">
+      {/* Left editorial showcase */}
+      <section className="auth-showcase" aria-label="Memory Assistant highlights">
+        <div className="auth-showcase-inner">
+          <div className="auth-brand">
+            <span className="auth-brand-mark">
+              <BrandLogoIcon size={30} />
+            </span>
+            <span className="auth-brand-name">Memory Assistant</span>
           </div>
 
-          {/* Password Input */}
-          <div className="form-group">
-            <label htmlFor="password">Password</label>
-            <input
-              type="password"
-              id="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter your password"
-              disabled={isLoading}
-              required
-            />
+          <div className="auth-hero">
+            <h1>Never wonder where you left it.</h1>
+            <p>
+              A calm, visual memory companion for the everyday things that matter — with instant
+              search, last-seen spots, AI photo tagging, and voice notes.
+            </p>
           </div>
 
-          {/* Error Message */}
-          {errorMessage && (
-            <div className="error-message">{errorMessage}</div>
-          )}
+          <div className="auth-preview-card" aria-hidden="true">
+            <div className="auth-preview-top">
+              <span className="auth-preview-badge">
+                <SparklesIcon size={13} /> Last Remembered
+              </span>
+              <span className="auth-preview-time">2 min ago</span>
+            </div>
+            <div className="auth-preview-title">Car Keys &amp; Garage Fob</div>
+            <div className="auth-preview-location">
+              <MapPinIcon size={15} />
+              <span>Entryway bowl near front door</span>
+            </div>
+            <div className="auth-preview-tags">
+              <span>important</span>
+              <span>daily</span>
+              <span>voice note</span>
+            </div>
+          </div>
 
-          {/* Submit Button */}
+          <ul className="auth-pillars">
+            <li>
+              <span className="pillar-icon">
+                <CameraIcon size={17} />
+              </span>
+              <div>
+                <strong>Visual Snapshots &amp; AI Tagging</strong>
+                <span>Snap a photo and auto-detect labels in seconds.</span>
+              </div>
+            </li>
+            <li>
+              <span className="pillar-icon">
+                <MicIcon size={17} />
+              </span>
+              <div>
+                <strong>Voice Memory Notes</strong>
+                <span>Speak naturally in 15+ languages with auto transcription.</span>
+              </div>
+            </li>
+            <li>
+              <span className="pillar-icon">
+                <CloudIcon size={17} />
+              </span>
+              <div>
+                <strong>Offline-First + Android Sync</strong>
+                <span>Works without internet and syncs across Web &amp; Android.</span>
+              </div>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      {/* Right auth card */}
+      <section className="auth-panel">
+        <div className="auth-card">
+          <div className="auth-mobile-brand">
+            <BrandLogoIcon size={28} />
+            <span>Memory Assistant</span>
+          </div>
+
+          <div className="auth-segmented" role="tablist" aria-label="Authentication mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isSignUpMode}
+              className={!isSignUpMode ? 'active' : ''}
+              onClick={() => switchMode(false)}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isSignUpMode}
+              className={isSignUpMode ? 'active' : ''}
+              onClick={() => switchMode(true)}
+            >
+              Create Account
+            </button>
+          </div>
+
+          <div className="auth-card-header">
+            <h2>{isSignUpMode ? 'Start your memory vault' : 'Welcome back'}</h2>
+            <p>
+              {isSignUpMode
+                ? 'Sync your remembered items privately across Web and Android.'
+                : 'Sign in to access your synced items and voice notes.'}
+            </p>
+          </div>
+
+          <form onSubmit={handleSubmit} className="auth-form" noValidate>
+            <div className="auth-field">
+              <label htmlFor="auth-email">Email address</label>
+              <input
+                type="email"
+                id="auth-email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                disabled={isLoading}
+                required
+              />
+            </div>
+
+            <div className="auth-field">
+              <label htmlFor="auth-password">Password</label>
+              <div className="password-input-wrap">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  id="auth-password"
+                  autoComplete={isSignUpMode ? 'new-password' : 'current-password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={isSignUpMode ? 'At least 6 characters' : 'Enter your password'}
+                  disabled={isLoading}
+                  required
+                />
+                <button
+                  type="button"
+                  className="password-toggle"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOffIcon size={18} /> : <EyeIcon size={18} />}
+                </button>
+              </div>
+            </div>
+
+            {errorMessage && (
+              <div className="auth-error" role="alert">
+                {errorMessage}
+              </div>
+            )}
+
+            <button type="submit" className="auth-submit-btn" disabled={isLoading}>
+              {isLoading ? (
+                <span className="btn-spinner-wrap">
+                  <span className="btn-spinner" />
+                  {isSignUpMode ? 'Creating account...' : 'Signing in...'}
+                </span>
+              ) : isSignUpMode ? (
+                'Create Account'
+              ) : (
+                'Sign In'
+              )}
+            </button>
+          </form>
+
+          <div className="auth-divider">
+            <span>or explore right away</span>
+          </div>
+
           <button
-            type="submit"
-            className="login-button"
+            type="button"
+            className="auth-guest-btn"
+            onClick={onContinueOffline}
             disabled={isLoading}
           >
-            {isLoading ? (
-              // Show loading spinner
-              <span className="loading-spinner">Loading...</span>
-            ) : (
-              // Show button text
-              isSignUpMode ? 'Sign Up' : 'Sign In'
-            )}
+            Continue Locally (Offline Mode)
           </button>
-        </form>
-
-        {/* Toggle between Sign In and Sign Up */}
-        <button onClick={toggleMode} className="toggle-mode-button">
-          {isSignUpMode
-            ? 'Already have an account? Sign In'
-            : "Don't have an account? Sign Up"}
-        </button>
-      </div>
+          <p className="auth-guest-note">
+            Stores everything privately on this device via IndexedDB. You can sign in later to enable
+            cloud sync.
+          </p>
+        </div>
+      </section>
     </div>
   );
 };

@@ -1,148 +1,200 @@
-/**
- * AddEditItemModal.tsx - Modal dialog for adding/editing items
- *
- * This is the WEB VERSION of AddEditItemScreen.kt from Android
- *
- * Key concepts:
- * - Modal dialog (overlay that blocks interaction with background)
- * - Form handling with controlled inputs
- * - Add vs Edit mode
- * - Delete confirmation
- */
-
 import React, { useState, useEffect, useRef } from 'react';
 import { Item } from '../../types/item.types';
 import { addItem, updateItem, deleteItem, getItemById } from '../../database/db';
 import { detectLabels, suggestItemName } from '../../services/visionService';
 import { AudioRecorder, transcribeAudio } from '../../services/audioService';
 import { getCurrentLocation, isGeolocationSupported } from '../../services/locationService';
+import {
+  QUICK_LABELS,
+  QUICK_LOCATIONS,
+  formatDuration,
+  inferCategory,
+} from '../../utils/itemHelpers';
+import {
+  CameraIcon,
+  CloseIcon,
+  MapPinIcon,
+  MicIcon,
+  PinIcon,
+  PlusIcon,
+  SparklesIcon,
+  StopIcon,
+  TrashIcon,
+} from '../Icons/Icons';
 import './AddEditItemModal.css';
 
-/**
- * Props for AddEditItemModal
- */
 interface AddEditItemModalProps {
-  isOpen: boolean;                    // Whether modal is visible
-  itemId?: string;                    // If provided, edit this item. If not, add new item
-  onClose: () => void;                // Callback when modal is closed
-  onSaved: () => void;                // Callback when item is saved
+  isOpen: boolean;
+  itemId?: string;
+  onClose: () => void;
+  onSaved: (message: string) => void;
 }
 
-/**
- * AddEditItemModal component
- */
 const AddEditItemModal: React.FC<AddEditItemModalProps> = ({
   isOpen,
   itemId,
   onClose,
   onSaved,
 }) => {
-  /**
-   * STATE MANAGEMENT
-   */
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [labels, setLabels] = useState('');  // Comma-separated string
-  const [imageUrl, setImageUrl] = useState<string | undefined>(undefined);  // Image data URL
-  const [imageFile, setImageFile] = useState<File | null>(null);  // Selected file
+  const [labelsList, setLabelsList] = useState<string[]>([]);
+  const [labelInput, setLabelInput] = useState('');
+  const [isPinned, setIsPinned] = useState(false);
+
+  const [imageUrl, setImageUrl] = useState<string | undefined>(undefined);
+  const [isDetectingLabels, setIsDetectingLabels] = useState(false);
+  const [suggestedLabels, setSuggestedLabels] = useState<string[]>([]);
+  const [isDraggingPhoto, setIsDraggingPhoto] = useState(false);
+
+  const [audioUrl, setAudioUrl] = useState<string | undefined>(undefined);
+  const [audioTranscription, setAudioTranscription] = useState('');
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const audioRecorderRef = useRef<AudioRecorder | null>(null);
+
+  const [latitude, setLatitude] = useState<number | undefined>(undefined);
+  const [longitude, setLongitude] = useState<number | undefined>(undefined);
+  const [locationName, setLocationName] = useState('');
+  const [isFetchingLocation, setIsFetchingLocation] = useState(false);
+
   const [isLoading, setIsLoading] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
-  const [isDetectingLabels, setIsDetectingLabels] = useState(false);  // AI detection in progress
-  const [suggestedLabels, setSuggestedLabels] = useState<string[]>([]);  // AI-detected labels
-  const [audioUrl, setAudioUrl] = useState<string | undefined>(undefined);  // Recorded audio data URL
-  const [audioTranscription, setAudioTranscription] = useState('');  // Transcribed text
-  const [isRecording, setIsRecording] = useState(false);  // Currently recording
-  const [isTranscribing, setIsTranscribing] = useState(false);  // Transcribing audio
-  const audioRecorderRef = useRef<AudioRecorder | null>(null);  // Audio recorder instance
-  const [latitude, setLatitude] = useState<number | undefined>(undefined);  // GPS latitude
-  const [longitude, setLongitude] = useState<number | undefined>(undefined);  // GPS longitude
-  const [locationName, setLocationName] = useState<string | undefined>(undefined);  // Location address
-  const [isFetchingLocation, setIsFetchingLocation] = useState(false);  // Fetching location
 
-  /**
-   * Track if we're in edit mode
-   */
-  const isEditMode = !!itemId;
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const isEditMode = Boolean(itemId);
 
-  /**
-   * Load existing item data if in edit mode
-   */
   useEffect(() => {
-    if (isOpen && itemId) {
-      // Load item from database
+    if (!isRecording) {
+      setRecordingSeconds(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setRecordingSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isRecording]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    setFormError(null);
+    setShowDeleteDialog(false);
+
+    if (itemId) {
       getItemById(itemId).then((item) => {
         if (item) {
           setName(item.name);
           setDescription(item.description || '');
-          setLabels(item.labels.join(', '));  // Convert array to string
+          setLabelsList(item.labels || []);
+          setLabelInput('');
+          setIsPinned(Boolean(item.isPinned));
           setImageUrl(item.imageUrl);
+          setSuggestedLabels([]);
           setAudioUrl(item.audioUrl);
           setAudioTranscription(item.audioTranscription || '');
           setLatitude(item.latitude);
           setLongitude(item.longitude);
-          setLocationName(item.locationName);
+          setLocationName(item.locationName || '');
         }
       });
-    } else if (isOpen && !itemId) {
-      // Reset form for add mode
+    } else {
       setName('');
       setDescription('');
-      setLabels('');
+      setLabelsList([]);
+      setLabelInput('');
+      setIsPinned(false);
       setImageUrl(undefined);
-      setImageFile(null);
+      setSuggestedLabels([]);
       setAudioUrl(undefined);
       setAudioTranscription('');
-      setSuggestedLabels([]);
       setLatitude(undefined);
       setLongitude(undefined);
-      setLocationName(undefined);
+      setLocationName('');
     }
   }, [isOpen, itemId]);
 
-  /**
-   * Handle image file selection
-   * Now with AI object detection!
-   */
-  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setImageFile(file);
+  useEffect(() => {
+    return () => {
+      audioRecorderRef.current?.cancelRecording();
+    };
+  }, []);
 
-      // Convert to data URL for preview
-      const reader = new FileReader();
-      reader.onloadend = async () => {
-        const dataUrl = reader.result as string;
-        setImageUrl(dataUrl);
+  const addLabelChip = (raw: string) => {
+    const cleaned = raw.trim().toLowerCase();
+    if (!cleaned) return;
+    setLabelsList((prev) => (prev.includes(cleaned) ? prev : [...prev, cleaned]));
+  };
 
-        // Detect labels using Google Vision API
-        setIsDetectingLabels(true);
-        try {
-          const detectedLabels = await detectLabels(dataUrl);
-          setSuggestedLabels(detectedLabels);
+  const removeLabelChip = (target: string) => {
+    setLabelsList((prev) => prev.filter((item) => item !== target));
+  };
 
-          // Auto-suggest item name if empty
-          if (!name && detectedLabels.length > 0) {
-            setName(suggestItemName(detectedLabels));
-          }
-
-          // Auto-fill labels if empty
-          if (!labels && detectedLabels.length > 0) {
-            setLabels(detectedLabels.join(', '));
-          }
-        } catch (error) {
-          console.error('Failed to detect labels:', error);
-        } finally {
-          setIsDetectingLabels(false);
-        }
-      };
-      reader.readAsDataURL(file);
+  const handleLabelKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' || e.key === ',') {
+      e.preventDefault();
+      if (labelInput.trim()) {
+        addLabelChip(labelInput);
+        setLabelInput('');
+      }
+    } else if (e.key === 'Backspace' && !labelInput && labelsList.length > 0) {
+      setLabelsList((prev) => prev.slice(0, -1));
     }
   };
 
-  /**
-   * Start recording audio
-   */
+  const processImageFile = (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      setFormError('Please select a valid image file (PNG, JPG, WebP).');
+      return;
+    }
+
+    setFormError(null);
+    const reader = new FileReader();
+    reader.onloadend = async () => {
+      const dataUrl = reader.result as string;
+      setImageUrl(dataUrl);
+
+      setIsDetectingLabels(true);
+      try {
+        const detectedLabels = await detectLabels(dataUrl);
+        setSuggestedLabels(detectedLabels);
+
+        if (!name.trim() && detectedLabels.length > 0) {
+          setName(suggestItemName(detectedLabels));
+        }
+
+        if (labelsList.length === 0 && detectedLabels.length > 0) {
+          setLabelsList(detectedLabels.slice(0, 4));
+        }
+      } catch (error) {
+        console.error('Failed to detect labels:', error);
+      } finally {
+        setIsDetectingLabels(false);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      processImageFile(file);
+    }
+  };
+
+  const handleDropPhoto = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDraggingPhoto(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      processImageFile(file);
+    }
+  };
+
   const startRecording = async () => {
+    setFormError(null);
     try {
       if (!audioRecorderRef.current) {
         audioRecorderRef.current = new AudioRecorder();
@@ -151,25 +203,22 @@ const AddEditItemModal: React.FC<AddEditItemModalProps> = ({
       setIsRecording(true);
     } catch (error) {
       console.error('Failed to start recording:', error);
-      alert('Failed to start recording. Please allow microphone access.');
+      setFormError('Could not access microphone. Please allow microphone permission in your browser.');
     }
   };
 
-  /**
-   * Stop recording and transcribe audio
-   */
   const stopRecording = async () => {
     try {
       if (!audioRecorderRef.current) return;
-
       const dataUrl = await audioRecorderRef.current.stopRecording();
       setAudioUrl(dataUrl);
       setIsRecording(false);
 
-      // Transcribe audio using Speech-to-Text
       setIsTranscribing(true);
       const transcription = await transcribeAudio(dataUrl);
-      setAudioTranscription(transcription);
+      if (transcription) {
+        setAudioTranscription(transcription);
+      }
       setIsTranscribing(false);
     } catch (error) {
       console.error('Failed to stop recording:', error);
@@ -178,426 +227,515 @@ const AddEditItemModal: React.FC<AddEditItemModalProps> = ({
     }
   };
 
-  /**
-   * Delete audio recording
-   */
   const deleteAudio = () => {
     setAudioUrl(undefined);
     setAudioTranscription('');
-    if (audioRecorderRef.current) {
-      audioRecorderRef.current.cancelRecording();
-    }
+    audioRecorderRef.current?.cancelRecording();
   };
 
-  /**
-   * Handle form submission
-   */
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    // Validate
-    if (!name.trim()) {
-      alert('Please enter an item name');
+  const handleCaptureGPS = async () => {
+    setFormError(null);
+    if (!isGeolocationSupported()) {
+      setFormError('Geolocation is not supported by this browser.');
       return;
     }
 
-    setIsLoading(true);
-
+    setIsFetchingLocation(true);
     try {
-      // Parse labels (split by comma, trim whitespace)
-      const labelsList = labels
-        ? labels.split(',').map((l) => l.trim()).filter((l) => l)
-        : [];
+      const locationData = await getCurrentLocation();
+      setLatitude(locationData.latitude);
+      setLongitude(locationData.longitude);
+      setLocationName(locationData.locationName);
+    } catch (error: any) {
+      console.error('Location error:', error);
+      setFormError(
+        error?.message || 'Unable to fetch GPS location. You can still type the spot manually.'
+      );
+    } finally {
+      setIsFetchingLocation(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setFormError('Please enter a name for this item.');
+      return;
+    }
+
+    const pendingLabel = labelInput.trim().toLowerCase();
+    const finalLabels = pendingLabel && !labelsList.includes(pendingLabel)
+      ? [...labelsList, pendingLabel]
+      : labelsList;
+
+    setIsLoading(true);
+    try {
+      const trimmedLocation = locationName.trim() || undefined;
+      const inferredCategory = inferCategory(trimmedName, finalLabels);
 
       if (isEditMode && itemId) {
-        /**
-         * EDIT MODE - Update existing item
-         */
         const existingItem = await getItemById(itemId);
         if (existingItem) {
           const updatedItem: Item = {
             ...existingItem,
-            name: name.trim(),
+            name: trimmedName,
             description: description.trim() || undefined,
-            labels: labelsList,
-            imageUrl: imageUrl,  // Include image
-            audioUrl: audioUrl,  // Include audio
-            audioTranscription: audioTranscription || undefined,  // Include transcription
-            latitude: latitude,  // Include GPS latitude
-            longitude: longitude,  // Include GPS longitude
-            locationName: locationName,  // Include location address
+            labels: finalLabels,
+            imageUrl,
+            audioUrl,
+            audioTranscription: audioTranscription.trim() || undefined,
+            latitude,
+            longitude,
+            locationName: trimmedLocation,
+            isPinned,
+            category: inferredCategory,
+            updatedAt: Date.now(),
           };
           await updateItem(updatedItem);
         }
+        onSaved(`Updated “${trimmedName}”`);
       } else {
-        /**
-         * ADD MODE - Create new item
-         */
+        const now = Date.now();
         const newItem: Item = {
           id: crypto.randomUUID(),
-          name: name.trim(),
+          name: trimmedName,
           description: description.trim() || undefined,
-          createdAt: Date.now(),
-          labels: labelsList,
-          imageUrl: imageUrl,  // Include image
-          audioUrl: audioUrl,  // Include audio
-          audioTranscription: audioTranscription || undefined,  // Include transcription
-          latitude: latitude,  // Include GPS latitude
-          longitude: longitude,  // Include GPS longitude
-          locationName: locationName,  // Include location address
+          createdAt: now,
+          updatedAt: now,
+          labels: finalLabels,
+          imageUrl,
+          audioUrl,
+          audioTranscription: audioTranscription.trim() || undefined,
+          latitude,
+          longitude,
+          locationName: trimmedLocation,
+          isPinned,
+          category: inferredCategory,
         };
         await addItem(newItem);
+        onSaved(`Remembered “${trimmedName}”`);
       }
 
-      // Success!
       setIsLoading(false);
-      onSaved();
       onClose();
     } catch (error) {
       console.error('Error saving item:', error);
       setIsLoading(false);
-      alert('Failed to save item');
+      setFormError('Failed to save item. Please try again.');
     }
   };
 
-  /**
-   * Handle delete
-   */
   const handleDelete = async () => {
     if (!itemId) return;
-
     setIsLoading(true);
     try {
       await deleteItem(itemId);
       setIsLoading(false);
       setShowDeleteDialog(false);
-      onSaved();
+      onSaved(`Removed “${name || 'item'}”`);
       onClose();
     } catch (error) {
       console.error('Error deleting item:', error);
       setIsLoading(false);
-      alert('Failed to delete item');
+      setFormError('Failed to delete item.');
     }
   };
 
-  /**
-   * Don't render anything if not open
-   */
   if (!isOpen) return null;
 
   return (
     <>
-      {/* Modal overlay - darkens background */}
-      <div className="modal-overlay" onClick={onClose}>
-        {/* Modal content - stop propagation so clicking inside doesn't close */}
-        <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-          {/* Header */}
+      <div className="modal-overlay" onClick={onClose} role="dialog" aria-modal="true" aria-label={isEditMode ? 'Edit Item' : 'Remember New Item'}>
+        <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
           <div className="modal-header">
-            <h2>{isEditMode ? 'Edit Item' : 'Add Item'}</h2>
-            <button className="close-button" onClick={onClose}>
-              ×
+            <div>
+              <h2>{isEditMode ? 'Edit Item' : 'Remember an Item'}</h2>
+              <p>Save a spot, snapshot, or quick voice note so you can find it effortlessly.</p>
+            </div>
+            <button
+              type="button"
+              className="modal-close-btn"
+              onClick={onClose}
+              aria-label="Close modal"
+            >
+              <CloseIcon size={18} />
             </button>
           </div>
 
-          {/* Form */}
-          <form onSubmit={handleSubmit} className="modal-form">
-            {/* Name field */}
-            <div className="form-group">
-              <label htmlFor="name">Item Name *</label>
-              <input
-                type="text"
-                id="name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g., Car Keys, Wallet"
-                required
-                disabled={isLoading}
-              />
-            </div>
+          <form onSubmit={handleSubmit} className="modal-form" noValidate>
+            {formError && (
+              <div className="modal-error-banner" role="alert">
+                {formError}
+              </div>
+            )}
 
-            {/* Description field */}
-            <div className="form-group">
-              <label htmlFor="description">Description</label>
-              <textarea
-                id="description"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Add details about this item..."
-                rows={3}
-                disabled={isLoading}
-              />
-            </div>
+            {/* Section 1: What is it? */}
+            <section className="form-card">
+              <div className="form-card-title-row">
+                <h3>1. Item Details</h3>
+                <button
+                  type="button"
+                  className={`pin-toggle-pill ${isPinned ? 'active' : ''}`}
+                  onClick={() => setIsPinned((prev) => !prev)}
+                >
+                  <PinIcon size={14} filled={isPinned} />
+                  <span>{isPinned ? 'Pinned Essential' : 'Pin to Top'}</span>
+                </button>
+              </div>
 
-            {/* Labels field */}
-            <div className="form-group">
-              <label htmlFor="labels">Labels</label>
-              <input
-                type="text"
-                id="labels"
-                value={labels}
-                onChange={(e) => setLabels(e.target.value)}
-                placeholder="e.g., important, daily, work"
-                disabled={isLoading}
-              />
-              <small>Separate multiple labels with commas</small>
-            </div>
+              <div className="field-group">
+                <label htmlFor="item-name">
+                  Item Name <span className="required">*</span>
+                </label>
+                <input
+                  type="text"
+                  id="item-name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g., Car Keys, Reading Glasses, Passport"
+                  disabled={isLoading}
+                  required
+                  autoFocus
+                />
+              </div>
 
-            {/* Image upload */}
-            <div className="form-group">
-              <label htmlFor="image">Photo (optional)</label>
+              <div className="field-group">
+                <label htmlFor="item-description">Helpful Details</label>
+                <textarea
+                  id="item-description"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Color, case, pouch, or any memory cue..."
+                  rows={2}
+                  disabled={isLoading}
+                />
+              </div>
+            </section>
+
+            {/* Section 2: Where did you leave it? */}
+            <section className="form-card">
+              <div className="form-card-title-row">
+                <h3>2. Where Did You Leave It?</h3>
+                <button
+                  type="button"
+                  className="gps-btn"
+                  onClick={handleCaptureGPS}
+                  disabled={isFetchingLocation || isLoading}
+                >
+                  <MapPinIcon size={14} />
+                  <span>{isFetchingLocation ? 'Locating...' : 'Use Current GPS'}</span>
+                </button>
+              </div>
+
+              <div className="field-group">
+                <input
+                  type="text"
+                  id="item-location"
+                  value={locationName}
+                  onChange={(e) => setLocationName(e.target.value)}
+                  placeholder="e.g., Entryway bowl near front door"
+                  disabled={isLoading}
+                />
+              </div>
+
+              <div className="quick-chip-row">
+                {QUICK_LOCATIONS.map((spot) => (
+                  <button
+                    key={spot}
+                    type="button"
+                    className={`choice-chip ${locationName === spot ? 'selected' : ''}`}
+                    onClick={() => setLocationName(spot)}
+                    disabled={isLoading}
+                  >
+                    {spot}
+                  </button>
+                ))}
+              </div>
+
+              {latitude !== undefined && longitude !== undefined && (
+                <div className="gps-badge-row">
+                  <span>
+                    GPS coordinates saved: {latitude.toFixed(4)}, {longitude.toFixed(4)}
+                  </span>
+                  <button
+                    type="button"
+                    className="inline-link-btn"
+                    onClick={() => {
+                      setLatitude(undefined);
+                      setLongitude(undefined);
+                    }}
+                  >
+                    Clear GPS
+                  </button>
+                </div>
+              )}
+            </section>
+
+            {/* Section 3: Photo & AI Tagging */}
+            <section className="form-card">
+              <div className="form-card-title-row">
+                <h3>3. Photo &amp; AI Object Tagging</h3>
+                {isDetectingLabels && (
+                  <span className="ai-status-pill">
+                    <SparklesIcon size={13} /> Analyzing image...
+                  </span>
+                )}
+              </div>
+
               <input
+                ref={fileInputRef}
                 type="file"
-                id="image"
+                id="item-photo"
                 accept="image/*"
                 onChange={handleImageChange}
                 disabled={isLoading}
-                className="file-input"
+                className="visually-hidden-input"
               />
 
-              {/* AI Detection indicator */}
-              {isDetectingLabels && (
-                <small style={{ color: '#2196F3', marginTop: '8px', display: 'block' }}>
-                  🤖 AI is analyzing your image...
-                </small>
-              )}
-
-              {/* Suggested labels */}
-              {suggestedLabels.length > 0 && !isDetectingLabels && (
-                <small style={{ color: '#4CAF50', marginTop: '8px', display: 'block' }}>
-                  ✨ AI detected: {suggestedLabels.join(', ')}
-                </small>
-              )}
-
-              {imageUrl && (
-                <div className="image-preview">
-                  <img src={imageUrl} alt="Preview" />
-                  <button
-                    type="button"
-                    className="remove-image-button"
-                    onClick={() => {
-                      setImageUrl(undefined);
-                      setImageFile(null);
-                      setSuggestedLabels([]);
-                    }}
-                    disabled={isLoading}
-                  >
-                    Remove
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Voice Note section */}
-            <div className="form-group">
-              <label>Voice Note (optional)</label>
-
-              {/* Recording controls */}
-              {!audioUrl && (
-                <button
-                  type="button"
-                  className={isRecording ? "stop-recording-button" : "start-recording-button"}
-                  onClick={isRecording ? stopRecording : startRecording}
-                  disabled={isLoading || isTranscribing}
-                  style={{
-                    padding: '10px 20px',
-                    borderRadius: '8px',
-                    border: 'none',
-                    background: isRecording ? '#F44336' : '#2196F3',
-                    color: 'white',
-                    cursor: 'pointer',
-                    fontSize: '14px',
-                    fontWeight: '600',
-                    width: '100%',
-                    marginTop: '8px',
-                  }}
-                >
-                  {isRecording ? '⏹️ Stop Recording' : '🎤 Start Recording'}
-                </button>
-              )}
-
-              {/* Transcribing indicator */}
-              {isTranscribing && (
-                <small style={{ color: '#2196F3', marginTop: '8px', display: 'block' }}>
-                  🤖 Transcribing audio...
-                </small>
-              )}
-
-              {/* Audio player and transcription */}
-              {audioUrl && (
-                <div style={{ marginTop: '12px' }}>
-                  <audio controls src={audioUrl} style={{ width: '100%', marginBottom: '8px' }} />
-
-                  {audioTranscription && (
-                    <div style={{
-                      padding: '12px',
-                      background: '#F5F5F5',
-                      borderRadius: '8px',
-                      marginBottom: '8px',
-                    }}>
-                      <strong style={{ fontSize: '12px', color: '#666' }}>Transcription:</strong>
-                      <p style={{ margin: '4px 0 0 0', fontSize: '14px' }}>{audioTranscription}</p>
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={deleteAudio}
-                    disabled={isLoading}
-                    style={{
-                      padding: '6px 12px',
-                      background: '#F44336',
-                      color: 'white',
-                      border: 'none',
-                      borderRadius: '6px',
-                      fontSize: '12px',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Remove Audio
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Location Section */}
-            <div className="form-section">
-              <label className="form-label">Location (optional)</label>
-
-              {/* Location fetching status */}
-              {isFetchingLocation && (
-                <p className="info-text" style={{ color: '#1976d2' }}>
-                  📍 Getting your location...
-                </p>
-              )}
-
-              {/* Location display or get location button */}
-              {latitude !== undefined && longitude !== undefined ? (
-                <div
-                  className="audio-player"
-                  style={{
-                    padding: '16px',
-                    backgroundColor: '#f5f5f5',
-                    borderRadius: '8px',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                    <div style={{ flex: 1 }}>
-                      <p style={{ margin: '0 0 4px 0', fontSize: '14px', fontWeight: 500 }}>
-                        {locationName || 'Location saved'}
-                      </p>
-                      <p style={{ margin: 0, fontSize: '12px', color: '#666' }}>
-                        Lat: {latitude.toFixed(4)}, Lon: {longitude.toFixed(4)}
-                      </p>
-                    </div>
+              {imageUrl ? (
+                <div className="photo-preview-box">
+                  <img src={imageUrl} alt="Item preview" />
+                  <div className="photo-preview-actions">
                     <button
                       type="button"
+                      className="photo-action-btn"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={isLoading}
+                    >
+                      Replace
+                    </button>
+                    <button
+                      type="button"
+                      className="photo-action-btn danger"
                       onClick={() => {
-                        setLatitude(undefined);
-                        setLongitude(undefined);
-                        setLocationName(undefined);
+                        setImageUrl(undefined);
+                        setSuggestedLabels([]);
                       }}
-                      style={{
-                        padding: '6px 12px',
-                        backgroundColor: '#d32f2f',
-                        color: 'white',
-                        border: 'none',
-                        borderRadius: '6px',
-                        fontSize: '12px',
-                        cursor: 'pointer',
-                      }}
+                      disabled={isLoading}
                     >
                       Remove
                     </button>
                   </div>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={async () => {
-                    // Check if geolocation is supported
-                    if (!isGeolocationSupported()) {
-                      alert('Geolocation is not supported by your browser');
-                      return;
-                    }
-
-                    setIsFetchingLocation(true);
-                    try {
-                      const locationData = await getCurrentLocation();
-                      setLatitude(locationData.latitude);
-                      setLongitude(locationData.longitude);
-                      setLocationName(locationData.locationName);
-                    } catch (error: any) {
-                      console.error('Location error:', error);
-                      alert(error.message || 'Failed to get location. Please allow location access.');
-                    } finally {
-                      setIsFetchingLocation(false);
+                <div
+                  className={`photo-dropzone ${isDraggingPhoto ? 'dragging' : ''}`}
+                  onClick={() => fileInputRef.current?.click()}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDraggingPhoto(true);
+                  }}
+                  onDragLeave={() => setIsDraggingPhoto(false)}
+                  onDrop={handleDropPhoto}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      fileInputRef.current?.click();
                     }
                   }}
-                  disabled={isFetchingLocation}
-                  style={{ width: '100%' }}
                 >
-                  <span style={{ marginRight: '8px' }}>📍</span>
-                  Add Location
-                </button>
+                  <span className="dropzone-icon">
+                    <CameraIcon size={22} />
+                  </span>
+                  <strong>Drop a photo here or click to upload</strong>
+                  <span>AI automatically suggests item names and labels</span>
+                </div>
               )}
-            </div>
 
-            {/* Buttons */}
-            <div className="modal-actions">
+              {suggestedLabels.length > 0 && !isDetectingLabels && (
+                <div className="ai-suggestions">
+                  <span className="ai-suggestions-label">
+                    <SparklesIcon size={13} /> AI detected (tap to add):
+                  </span>
+                  <div className="quick-chip-row">
+                    {suggestedLabels.map((lbl) => {
+                      const active = labelsList.includes(lbl);
+                      return (
+                        <button
+                          key={lbl}
+                          type="button"
+                          className={`choice-chip ${active ? 'selected' : ''}`}
+                          onClick={() => (active ? removeLabelChip(lbl) : addLabelChip(lbl))}
+                        >
+                          {active ? '✓ ' : '+ '}
+                          {lbl}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </section>
+
+            {/* Section 4: Voice Memory Note */}
+            <section className="form-card">
+              <div className="form-card-title-row">
+                <h3>4. Voice Memory Note</h3>
+                {isTranscribing && (
+                  <span className="ai-status-pill">
+                    <SparklesIcon size={13} /> Transcribing...
+                  </span>
+                )}
+              </div>
+
+              {!audioUrl ? (
+                <button
+                  type="button"
+                  className={`voice-record-btn ${isRecording ? 'recording' : ''}`}
+                  onClick={isRecording ? stopRecording : startRecording}
+                  disabled={isLoading || isTranscribing}
+                >
+                  {isRecording ? (
+                    <>
+                      <span className="rec-dot" />
+                      <StopIcon size={16} />
+                      <span>Stop Recording ({formatDuration(recordingSeconds)})</span>
+                    </>
+                  ) : (
+                    <>
+                      <MicIcon size={16} />
+                      <span>Record Voice Note (15+ languages)</span>
+                    </>
+                  )}
+                </button>
+              ) : (
+                <div className="voice-saved-box">
+                  <audio controls src={audioUrl} className="voice-audio-el" />
+                  <div className="field-group">
+                    <label htmlFor="audio-transcript">Transcription</label>
+                    <textarea
+                      id="audio-transcript"
+                      rows={2}
+                      value={audioTranscription}
+                      onChange={(e) => setAudioTranscription(e.target.value)}
+                      placeholder="Auto-transcribed speech appears here (you can also edit it)..."
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="inline-danger-btn"
+                    onClick={deleteAudio}
+                    disabled={isLoading}
+                  >
+                    <TrashIcon size={14} /> Remove voice note
+                  </button>
+                </div>
+              )}
+            </section>
+
+            {/* Section 5: Labels / Tags */}
+            <section className="form-card">
+              <h3>5. Labels</h3>
+              <div className="tag-builder">
+                {labelsList.map((label) => (
+                  <span key={label} className="editable-tag">
+                    #{label}
+                    <button
+                      type="button"
+                      onClick={() => removeLabelChip(label)}
+                      aria-label={`Remove tag ${label}`}
+                    >
+                      <CloseIcon size={12} />
+                    </button>
+                  </span>
+                ))}
+                <input
+                  type="text"
+                  value={labelInput}
+                  onChange={(e) => setLabelInput(e.target.value)}
+                  onKeyDown={handleLabelKeyDown}
+                  onBlur={() => {
+                    if (labelInput.trim()) {
+                      addLabelChip(labelInput);
+                      setLabelInput('');
+                    }
+                  }}
+                  placeholder={labelsList.length === 0 ? 'Type a tag and press Enter...' : 'Add tag...'}
+                  disabled={isLoading}
+                />
+              </div>
+
+              <div className="quick-chip-row">
+                {QUICK_LABELS.map((tag) => {
+                  const selected = labelsList.includes(tag);
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      className={`choice-chip ${selected ? 'selected' : ''}`}
+                      onClick={() => (selected ? removeLabelChip(tag) : addLabelChip(tag))}
+                    >
+                      {selected ? '✓ ' : '+ '}
+                      {tag}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Actions */}
+            <div className="modal-footer">
               {isEditMode && (
                 <button
                   type="button"
-                  className="delete-button"
+                  className="modal-delete-btn"
                   onClick={() => setShowDeleteDialog(true)}
                   disabled={isLoading}
                 >
-                  Delete
+                  <TrashIcon size={15} /> Delete
                 </button>
               )}
-              <div style={{ flex: 1 }} />
-              <button
-                type="button"
-                className="cancel-button"
-                onClick={onClose}
-                disabled={isLoading}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="save-button"
-                disabled={isLoading || !name.trim()}
-              >
-                {isLoading ? 'Saving...' : isEditMode ? 'Save Changes' : 'Add Item'}
-              </button>
+              <div className="modal-footer-right">
+                <button
+                  type="button"
+                  className="modal-cancel-btn"
+                  onClick={onClose}
+                  disabled={isLoading}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="modal-save-btn"
+                  disabled={isLoading || !name.trim()}
+                >
+                  <PlusIcon size={16} />
+                  <span>
+                    {isLoading ? 'Saving...' : isEditMode ? 'Save Changes' : 'Remember Item'}
+                  </span>
+                </button>
+              </div>
             </div>
           </form>
         </div>
       </div>
 
-      {/* Delete confirmation dialog */}
       {showDeleteDialog && (
-        <div className="modal-overlay" onClick={() => setShowDeleteDialog(false)}>
-          <div className="modal-content delete-dialog" onClick={(e) => e.stopPropagation()}>
-            <h3>Delete Item?</h3>
-            <p>
-              Are you sure you want to delete "{name}"? This action cannot be undone.
-            </p>
-            <div className="modal-actions">
+        <div className="modal-overlay nested" onClick={() => setShowDeleteDialog(false)}>
+          <div className="confirm-dialog" onClick={(e) => e.stopPropagation()}>
+            <h3>Delete “{name}”?</h3>
+            <p>This permanently removes the item from your vault and synced devices.</p>
+            <div className="confirm-dialog-actions">
               <button
-                className="cancel-button"
+                type="button"
+                className="modal-cancel-btn"
                 onClick={() => setShowDeleteDialog(false)}
                 disabled={isLoading}
               >
                 Cancel
               </button>
               <button
-                className="delete-button"
+                type="button"
+                className="confirm-delete-btn"
                 onClick={handleDelete}
                 disabled={isLoading}
               >
-                {isLoading ? 'Deleting...' : 'Delete'}
+                {isLoading ? 'Deleting...' : 'Delete Permanently'}
               </button>
             </div>
           </div>

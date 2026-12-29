@@ -1,258 +1,646 @@
-/**
- * App.tsx - The root component of our React application
- *
- * This is similar to MainActivity.kt in Android - it's the entry point.
- *
- * What's new in Step 4:
- * 1. Added IndexedDB for local storage
- * 2. Items now persist across browser sessions
- * 3. Data loads from local database
- * 4. Automatic dummy data insertion on first load
- */
-
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Item } from './types/item.types';
 import ItemCard from './components/ItemCard/ItemCard';
 import LoginPage from './pages/LoginPage/LoginPage';
 import AddEditItemModal from './components/AddEditItemModal/AddEditItemModal';
-import { onAuthStateChange, logOut, isUserLoggedIn } from './services/auth.service';
-import { getAllItems, insertDummyData } from './database/db';
+import ItemDetailModal from './components/ItemDetailModal/ItemDetailModal';
+import ToastContainer, { ToastMessage } from './components/Toast/Toast';
+import {
+  BrandLogoIcon,
+  CloseIcon,
+  CloudIcon,
+  CloudOffIcon,
+  GridIcon,
+  ListIcon,
+  LogOutIcon,
+  MapPinIcon,
+  MicIcon,
+  MoonIcon,
+  PinIcon,
+  PlusIcon,
+  SearchIcon,
+  SunIcon,
+} from './components/Icons/Icons';
+import {
+  onAuthStateChange,
+  logOut,
+  isUserLoggedIn,
+  getCurrentUser,
+} from './services/auth.service';
+import {
+  listenToCloudChanges,
+  documentToItem,
+} from './services/firestoreService';
+import {
+  getAllItems,
+  insertDummyData,
+  deleteItem,
+  togglePinItem,
+  updateItem,
+  upsertItemsFromCloud,
+} from './database/db';
+import { getGreeting, matchesSearch } from './utils/itemHelpers';
 import './App.css';
 
-/**
- * App Component - Main app with authentication
- *
- * This manages the authentication flow:
- * - Shows LoginPage when user is not logged in
- * - Shows Home screen when user is logged in
- *
- * Similar to AuthenticationFlow in MainActivity.kt
- */
+type FilterPreset = 'all' | 'pinned' | 'located' | 'voice' | 'photo';
+type SortOption = 'recent' | 'pinned' | 'az';
+type ViewMode = 'grid' | 'list';
+
+function getInitialTheme(): 'light' | 'dark' {
+  try {
+    const stored = localStorage.getItem('memory-assistant-theme');
+    if (stored === 'light' || stored === 'dark') return stored;
+  } catch {
+    // Ignore storage access errors
+  }
+  return 'light';
+}
+
+function getInitialLocalMode(): boolean {
+  try {
+    return localStorage.getItem('memory-assistant-local-mode') === 'true';
+  } catch {
+    return false;
+  }
+}
+
 function App() {
-  /**
-   * STATE: Track if user is logged in
-   *
-   * useState - React hook to manage state
-   * Initialize with current auth state from Firebase
-   */
   const [isLoggedIn, setIsLoggedIn] = useState(isUserLoggedIn());
+  const [userEmail, setUserEmail] = useState<string | null>(getCurrentUser()?.email || null);
+  const [isLocalMode, setIsLocalMode] = useState(getInitialLocalMode);
+  const [theme, setTheme] = useState<'light' | 'dark'>(getInitialTheme);
 
-  /**
-   * useEffect - React hook for side effects
-   *
-   * This is like a "lifecycle method" - runs when component mounts.
-   *
-   * What this does:
-   * 1. Subscribe to auth state changes (login/logout events)
-   * 2. Update isLoggedIn when auth state changes
-   * 3. Cleanup when component unmounts
-   *
-   * Similar to LaunchedEffect in Jetpack Compose
-   */
   useEffect(() => {
-    /**
-     * Listen for auth state changes
-     *
-     * onAuthStateChange calls our callback whenever:
-     * - User logs in
-     * - User logs out
-     * - Component first loads (to check existing session)
-     */
-    const unsubscribe = onAuthStateChange((user) => {
-      // user is not null if logged in, null if logged out
-      setIsLoggedIn(user !== null);
-    });
-
-    /**
-     * Cleanup function
-     *
-     * When component unmounts, stop listening to auth changes
-     * This prevents memory leaks
-     */
-    return () => unsubscribe();
-  }, []); // Empty array = run only once on mount
-
-  /**
-   * Handle logout
-   */
-  const handleLogout = async () => {
+    document.documentElement.setAttribute('data-theme', theme);
     try {
-      await logOut();
-      // isLoggedIn will be updated by onAuthStateChange
-    } catch (error) {
-      console.error('Logout failed:', error);
+      localStorage.setItem('memory-assistant-theme', theme);
+    } catch {
+      // Ignore
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChange((user) => {
+      setIsLoggedIn(user !== null);
+      setUserEmail(user?.email || null);
+      if (user) {
+        setIsLocalMode(false);
+        try {
+          localStorage.removeItem('memory-assistant-local-mode');
+        } catch {
+          // Ignore
+        }
+      }
+    });
+    return () => unsubscribe();
+  }, []);
+
+  const handleContinueOffline = () => {
+    setIsLocalMode(true);
+    try {
+      localStorage.setItem('memory-assistant-local-mode', 'true');
+    } catch {
+      // Ignore
     }
   };
 
-  /**
-   * CONDITIONAL RENDERING
-   *
-   * Show different screens based on login state
-   * Similar to if/else in AuthenticationFlow (Android)
-   */
-  if (!isLoggedIn) {
-    // Not logged in - show login page
+  const handleExitToLogin = async () => {
+    if (isLoggedIn) {
+      try {
+        await logOut();
+      } catch (error) {
+        console.error('Logout failed:', error);
+      }
+    }
+    setIsLocalMode(false);
+    try {
+      localStorage.removeItem('memory-assistant-local-mode');
+    } catch {
+      // Ignore
+    }
+  };
+
+  const toggleTheme = () => {
+    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+  };
+
+  if (!isLoggedIn && !isLocalMode) {
     return (
       <LoginPage
-        onLoginSuccess={() => {
-          // onAuthStateChange will handle updating isLoggedIn
-          // but we can also update it here for immediate feedback
-          setIsLoggedIn(true);
-        }}
+        onLoginSuccess={() => setIsLoggedIn(true)}
+        onContinueOffline={handleContinueOffline}
       />
     );
   }
 
-  // Logged in - show home screen with items
-  return <HomeScreen onLogout={handleLogout} />;
+  return (
+    <HomeScreen
+      isCloudSynced={isLoggedIn}
+      userEmail={userEmail}
+      theme={theme}
+      onToggleTheme={toggleTheme}
+      onExitAuth={handleExitToLogin}
+    />
+  );
 }
 
-/**
- * HomeScreen - The main screen showing all items
- *
- * NOW USING INDEXEDDB!
- * - Items are loaded from the browser's local database
- * - Data persists across browser sessions
- * - Works offline
- */
-function HomeScreen({ onLogout }: { onLogout: () => void }) {
-  /**
-   * State for storing items from database
-   *
-   * useState - React hook to manage state
-   * Initially empty array, will be populated from database
-   */
+interface HomeScreenProps {
+  isCloudSynced: boolean;
+  userEmail: string | null;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
+  onExitAuth: () => void;
+}
+
+function HomeScreen({
+  isCloudSynced,
+  userEmail,
+  theme,
+  onToggleTheme,
+  onExitAuth,
+}: HomeScreenProps) {
   const [items, setItems] = useState<Item[]>([]);
-
-  /**
-   * State for loading indicator
-   */
   const [isLoading, setIsLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activePreset, setActivePreset] = useState<FilterPreset>('all');
+  const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [sortBy, setSortBy] = useState<SortOption>('pinned');
+  const [viewMode, setViewMode] = useState<ViewMode>('grid');
 
-  /**
-   * State for Add/Edit modal
-   *
-   * null = modal closed
-   * "add" = add new item
-   * itemId = edit that item
-   */
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [modalState, setModalState] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  /**
-   * Load items from IndexedDB on component mount
-   *
-   * useEffect - runs when component first loads
-   * Similar to LaunchedEffect in Jetpack Compose
-   */
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const pushToast = useCallback((text: string, tone: ToastMessage['tone'] = 'success') => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev, { id, text, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3200);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const refreshItems = useCallback(async () => {
+    const itemsFromDB = await getAllItems();
+    setItems(itemsFromDB);
+  }, []);
+
+  // Load local items on mount
   useEffect(() => {
-    /**
-     * Async function to load items
-     *
-     * We need async/await because database operations are asynchronous
-     */
+    let active = true;
     async function loadItems() {
       try {
-        // Get all items from IndexedDB
         const itemsFromDB = await getAllItems();
+        if (!active) return;
 
-        // If database is empty, insert dummy data
         if (itemsFromDB.length === 0) {
           await insertDummyData();
-          // Reload items after inserting dummy data
-          const newItems = await getAllItems();
-          setItems(newItems);
+          const seeded = await getAllItems();
+          if (active) setItems(seeded);
         } else {
-          // Use existing items
           setItems(itemsFromDB);
         }
       } catch (error) {
         console.error('Error loading items:', error);
       } finally {
-        // Stop loading indicator
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     }
-
-    // Call the async function
     loadItems();
-  }, []); // Empty array = run only once on mount
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  /**
-   * Refresh items from database
-   */
-  const refreshItems = async () => {
-    const itemsFromDB = await getAllItems();
-    setItems(itemsFromDB);
+  // Subscribe to real-time Firestore updates when signed in
+  useEffect(() => {
+    if (!isCloudSynced) return;
+    const unsubscribe = listenToCloudChanges(async (snapshot) => {
+      if (!snapshot || snapshot.empty) return;
+      const cloudItems: Item[] = [];
+      snapshot.forEach((docSnap) => {
+        const parsed = documentToItem(docSnap.data());
+        if (parsed) cloudItems.push(parsed);
+      });
+      if (cloudItems.length > 0) {
+        await upsertItemsFromCloud(cloudItems);
+        await refreshItems();
+      }
+    });
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
+  }, [isCloudSynced, refreshItems]);
+
+  // Keyboard shortcuts: "/" focuses search, "Escape" closes modals
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInputFocused =
+        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
+
+      if (e.key === '/' && !isInputFocused && !modalState && !selectedItemId) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === 'Escape') {
+        if (modalState) {
+          setModalState(null);
+        } else if (selectedItemId) {
+          setSelectedItemId(null);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalState, selectedItemId]);
+
+  const stats = useMemo(() => {
+    return {
+      total: items.length,
+      pinned: items.filter((i) => i.isPinned).length,
+      located: items.filter((i) => Boolean(i.locationName || i.latitude !== undefined)).length,
+      voice: items.filter((i) => Boolean(i.audioUrl || i.audioTranscription)).length,
+      photo: items.filter((i) => Boolean(i.imageUrl)).length,
+    };
+  }, [items]);
+
+  const allTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    items.forEach((item) => {
+      item.labels.forEach((label) => {
+        const key = label.trim().toLowerCase();
+        if (key) counts.set(key, (counts.get(key) || 0) + 1);
+      });
+    });
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([tag]) => tag);
+  }, [items]);
+
+  const filteredItems = useMemo(() => {
+    const result = items.filter((item) => {
+      if (!matchesSearch(item, searchQuery)) return false;
+      if (activePreset === 'pinned' && !item.isPinned) return false;
+      if (activePreset === 'located' && !item.locationName && item.latitude === undefined) return false;
+      if (activePreset === 'voice' && !item.audioUrl && !item.audioTranscription) return false;
+      if (activePreset === 'photo' && !item.imageUrl) return false;
+      if (activeTag && !item.labels.map((l) => l.toLowerCase()).includes(activeTag)) return false;
+      return true;
+    });
+
+    return [...result].sort((a, b) => {
+      if (sortBy === 'az') {
+        return a.name.localeCompare(b.name);
+      }
+      if (sortBy === 'pinned') {
+        const pinDiff = Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned));
+        if (pinDiff !== 0) return pinDiff;
+      }
+      return (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt);
+    });
+  }, [items, searchQuery, activePreset, activeTag, sortBy]);
+
+  const selectedItem = useMemo(
+    () => items.find((i) => i.id === selectedItemId) || null,
+    [items, selectedItemId]
+  );
+
+  const handleTogglePin = async (item: Item, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    const updated = await togglePinItem(item.id);
+    await refreshItems();
+    if (updated) {
+      pushToast(updated.isPinned ? `Pinned “${updated.name}”` : `Unpinned “${updated.name}”`, 'info');
+    }
+  };
+
+  const handleQuickMove = async (item: Item, newLocation: string) => {
+    await updateItem({
+      ...item,
+      locationName: newLocation,
+      updatedAt: Date.now(),
+    });
+    await refreshItems();
+    pushToast(`Moved “${item.name}” to ${newLocation}`);
+  };
+
+  const handleDeleteFromDetail = async (item: Item) => {
+    await deleteItem(item.id);
+    await refreshItems();
+    pushToast(`Removed “${item.name}”`, 'danger');
+  };
+
+  const hasActiveFilters = Boolean(searchQuery.trim() || activePreset !== 'all' || activeTag);
+
+  const clearFilters = () => {
+    setSearchQuery('');
+    setActivePreset('all');
+    setActiveTag(null);
   };
 
   return (
-    <>
-      <div className="App">
-        {/* Header bar with logout button */}
-        <header className="App-header">
-          <h1 className="App-header-title">Memory Assistant</h1>
-          <button onClick={onLogout} className="logout-button">
-            Logout
-          </button>
-        </header>
+    <div className="app-shell">
+      {/* Top Navigation */}
+      <header className="topbar">
+        <div className="topbar-inner">
+          <div className="topbar-brand">
+            <span className="brand-badge">
+              <BrandLogoIcon size={24} />
+            </span>
+            <div className="brand-copy">
+              <span className="brand-title">Memory Assistant</span>
+              <span className="brand-subtitle">Personal Recall Vault</span>
+            </div>
+          </div>
 
-        {/* Main content area */}
-        <main className="App-main">
-          {isLoading ? (
-            // Show loading message
-            <div style={{ textAlign: 'center', padding: '40px', color: '#666' }}>
-              Loading items...
+          <div className="topbar-actions">
+            <div
+              className={`sync-pill ${isCloudSynced ? 'cloud' : 'local'}`}
+              title={
+                isCloudSynced
+                  ? `Cloud sync active (${userEmail || 'Signed in'})`
+                  : 'Saving locally on this device via IndexedDB'
+              }
+            >
+              {isCloudSynced ? <CloudIcon size={14} /> : <CloudOffIcon size={14} />}
+              <span>{isCloudSynced ? 'Cloud Synced' : 'Local Mode'}</span>
             </div>
-          ) : items.length === 0 ? (
-            // Show empty state
-            <div style={{ textAlign: 'center', padding: '40px', color: '#666' }}>
-              No items yet. Add your first item!
+
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onToggleTheme}
+              aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
+              title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
+            >
+              {theme === 'light' ? <MoonIcon size={17} /> : <SunIcon size={17} />}
+            </button>
+
+            <button
+              type="button"
+              className="add-item-cta"
+              onClick={() => setModalState('add')}
+            >
+              <PlusIcon size={16} />
+              <span>Remember Item</span>
+            </button>
+
+            <button
+              type="button"
+              className="account-btn"
+              onClick={onExitAuth}
+              title={isCloudSynced ? 'Sign out' : 'Sign in for cloud sync'}
+            >
+              <LogOutIcon size={15} />
+              <span>{isCloudSynced ? 'Sign Out' : 'Sign In'}</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="workspace">
+        {/* Hero Recall Header */}
+        <section className="recall-hero">
+          <div className="recall-hero-top">
+            <div>
+              <p className="recall-greeting">{getGreeting()}</p>
+              <h1>Where did I leave it?</h1>
             </div>
-          ) : (
-            // Show items
-            items.map((item) => (
+
+            <div className="recall-stats" aria-label="Vault summary">
+              <div className="stat-chip">
+                <strong>{stats.total}</strong>
+                <span>Items</span>
+              </div>
+              <div className="stat-chip accent">
+                <strong>{stats.pinned}</strong>
+                <span>Pinned</span>
+              </div>
+              <div className="stat-chip">
+                <strong>{stats.located}</strong>
+                <span>Located</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Search Bar */}
+          <div className="search-shell">
+            <span className="search-icon">
+              <SearchIcon size={19} />
+            </span>
+            <input
+              ref={searchInputRef}
+              type="search"
+              className="search-input"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search items, spots, descriptions, or voice notes..."
+              aria-label="Search remembered items"
+            />
+            {searchQuery ? (
+              <button
+                type="button"
+                className="search-clear"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+              >
+                <CloseIcon size={16} />
+              </button>
+            ) : (
+              <kbd className="search-kbd" aria-hidden="true">
+                /
+              </kbd>
+            )}
+          </div>
+        </section>
+
+        {/* Filter & Sort Controls */}
+        <section className="controls-bar" aria-label="Filter and sort items">
+          <div className="filter-pills">
+            <button
+              type="button"
+              className={`filter-pill ${activePreset === 'all' && !activeTag ? 'active' : ''}`}
+              onClick={() => {
+                setActivePreset('all');
+                setActiveTag(null);
+              }}
+            >
+              All <span>{stats.total}</span>
+            </button>
+            <button
+              type="button"
+              className={`filter-pill ${activePreset === 'pinned' ? 'active' : ''}`}
+              onClick={() => setActivePreset((p) => (p === 'pinned' ? 'all' : 'pinned'))}
+            >
+              <PinIcon size={13} filled={activePreset === 'pinned'} /> Pinned{' '}
+              <span>{stats.pinned}</span>
+            </button>
+            <button
+              type="button"
+              className={`filter-pill ${activePreset === 'located' ? 'active' : ''}`}
+              onClick={() => setActivePreset((p) => (p === 'located' ? 'all' : 'located'))}
+            >
+              <MapPinIcon size={13} /> Located <span>{stats.located}</span>
+            </button>
+            {stats.voice > 0 && (
+              <button
+                type="button"
+                className={`filter-pill ${activePreset === 'voice' ? 'active' : ''}`}
+                onClick={() => setActivePreset((p) => (p === 'voice' ? 'all' : 'voice'))}
+              >
+                <MicIcon size={13} /> Voice <span>{stats.voice}</span>
+              </button>
+            )}
+
+            {allTags.length > 0 && <span className="pill-divider" aria-hidden="true" />}
+
+            {allTags.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                className={`filter-pill tag ${activeTag === tag ? 'active' : ''}`}
+                onClick={() => setActiveTag((prev) => (prev === tag ? null : tag))}
+              >
+                #{tag}
+              </button>
+            ))}
+          </div>
+
+          <div className="view-controls">
+            <select
+              className="sort-select"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortOption)}
+              aria-label="Sort items"
+            >
+              <option value="pinned">Pinned first</option>
+              <option value="recent">Recently updated</option>
+              <option value="az">Name (A–Z)</option>
+            </select>
+
+            <div className="view-toggle" role="group" aria-label="Layout view">
+              <button
+                type="button"
+                className={viewMode === 'grid' ? 'active' : ''}
+                onClick={() => setViewMode('grid')}
+                aria-label="Grid view"
+                title="Grid view"
+              >
+                <GridIcon size={15} />
+              </button>
+              <button
+                type="button"
+                className={viewMode === 'list' ? 'active' : ''}
+                onClick={() => setViewMode('list')}
+                aria-label="List view"
+                title="List view"
+              >
+                <ListIcon size={15} />
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Items Display */}
+        {isLoading ? (
+          <div className="skeleton-grid" aria-busy="true" aria-label="Loading items">
+            {[1, 2, 3, 4, 5, 6].map((n) => (
+              <div key={n} className="skeleton-card" />
+            ))}
+          </div>
+        ) : items.length === 0 ? (
+          <div className="empty-state">
+            <div className="empty-icon">
+              <BrandLogoIcon size={36} />
+            </div>
+            <h2>Your memory vault is ready</h2>
+            <p>
+              Save everyday essentials with a quick photo, voice note, or spot so you never have to
+              search the house again.
+            </p>
+            <button type="button" className="add-item-cta" onClick={() => setModalState('add')}>
+              <PlusIcon size={16} /> Remember Your First Item
+            </button>
+          </div>
+        ) : filteredItems.length === 0 ? (
+          <div className="empty-state">
+            <h2>No matching items found</h2>
+            <p>
+              Try a different keyword, room name, or tag — or clear your current filters to view all{' '}
+              {items.length} remembered items.
+            </p>
+            {hasActiveFilters && (
+              <button type="button" className="clear-filters-btn" onClick={clearFilters}>
+                Clear search &amp; filters
+              </button>
+            )}
+          </div>
+        ) : (
+          <section
+            className={viewMode === 'grid' ? 'items-grid' : 'items-list'}
+            aria-label="Remembered items"
+          >
+            {filteredItems.map((item) => (
               <ItemCard
                 key={item.id}
                 item={item}
-                onClick={() => {
-                  // Open edit modal
-                  setModalState(item.id);
-                }}
+                viewMode={viewMode}
+                theme={theme}
+                onOpen={() => setSelectedItemId(item.id)}
+                onTogglePin={(e) => handleTogglePin(item, e)}
               />
-            ))
-          )}
-        </main>
+            ))}
+          </section>
+        )}
+      </main>
 
-        {/* Floating Action Button */}
-        <button
-          className="fab"
-          onClick={() => setModalState('add')}
-          title="Add Item"
-        >
-          +
-        </button>
-      </div>
+      {/* Mobile Floating Action Button */}
+      <button
+        type="button"
+        className="mobile-fab"
+        onClick={() => setModalState('add')}
+        aria-label="Remember new item"
+      >
+        <PlusIcon size={24} />
+      </button>
 
-      {/* Add/Edit Modal */}
+      {/* Item Recall Detail Sheet */}
+      <ItemDetailModal
+        item={selectedItem}
+        theme={theme}
+        onClose={() => setSelectedItemId(null)}
+        onEdit={(item) => {
+          setSelectedItemId(null);
+          setModalState(item.id);
+        }}
+        onDelete={handleDeleteFromDetail}
+        onTogglePin={(item) => handleTogglePin(item)}
+        onQuickMove={handleQuickMove}
+      />
+
+      {/* Add / Edit Item Modal */}
       <AddEditItemModal
         isOpen={modalState !== null}
         itemId={modalState === 'add' ? undefined : modalState || undefined}
         onClose={() => setModalState(null)}
-        onSaved={() => {
+        onSaved={(message) => {
           refreshItems();
           setModalState(null);
+          pushToast(message);
         }}
       />
-    </>
+
+      {/* Toast Notifications */}
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+    </div>
   );
 }
 
-/**
- * NOTE: getDummyItems() has been removed!
- *
- * We now use IndexedDB with insertDummyData() from db.ts
- * The data is stored in the browser's database and persists across sessions
- */
-
-// Export the component so index.tsx can use it
 export default App;

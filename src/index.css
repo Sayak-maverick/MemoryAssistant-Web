@@ -1,13 +1,148 @@
-body {
-  margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-    sans-serif;
+:root {
+  --font-editorial: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
+  --font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
+
+  /* Atelier Tricolore — Oxford Navy, Cardinal Crimson & Porcelain White */
+  --bg-canvas: #F7F8FC;
+  --bg-surface: #FFFFFF;
+  --bg-surface-subtle: #F0F3F9;
+  --bg-surface-hover: #F9FAFD;
+  --bg-glass: rgba(255, 255, 255, 0.88);
+
+  --border-subtle: rgba(18, 40, 84, 0.09);
+  --border-strong: rgba(18, 40, 84, 0.18);
+
+  --text-primary: #0E1B36;
+  --text-secondary: #47556F;
+  --text-muted: #76849E;
+
+  /* Primary: Deep Oxford Navy / Royal Blue */
+  --accent-primary: #14326B;
+  --accent-primary-hover: #0E244F;
+  --accent-primary-soft: #ECF2FC;
+  --accent-primary-border: rgba(20, 50, 107, 0.22);
+
+  /* Signature Accent: Cardinal Crimson Red */
+  --accent-crimson: #C41E3A;
+  --accent-crimson-hover: #A1162E;
+  --accent-crimson-soft: #FDF1F3;
+  --accent-crimson-border: rgba(196, 30, 58, 0.26);
+
+  /* Warm/Pinned mapped to Signature Crimson for pure Red/Blue/White harmony */
+  --accent-warm: #C41E3A;
+  --accent-warm-soft: #FDF1F3;
+
+  --danger: #B91C1C;
+  --danger-hover: #991B1B;
+  --danger-soft: #FEE2E2;
+
+  /* Cloud Sync & Positive states in refined Royal Blue (zero green) */
+  --success: #1D4ED8;
+  --success-soft: #EBF2FE;
+
+  --shadow-xs: 0 1px 2px rgba(14, 27, 54, 0.04);
+  --shadow-sm: 0 4px 14px rgba(14, 27, 54, 0.05), 0 1px 3px rgba(14, 27, 54, 0.03);
+  --shadow-md: 0 14px 34px rgba(14, 27, 54, 0.09), 0 3px 8px rgba(14, 27, 54, 0.04);
+  --shadow-lg: 0 28px 64px rgba(14, 27, 54, 0.18), 0 6px 16px rgba(14, 27, 54, 0.06);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --radius-pill: 9999px;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-theme='dark'] {
+  --bg-canvas: #091122;
+  --bg-surface: #101B33;
+  --bg-surface-subtle: #172545;
+  --bg-surface-hover: #14223E;
+  --bg-glass: rgba(9, 17, 34, 0.88);
+
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.18);
+
+  --text-primary: #F8FAFC;
+  --text-secondary: #B4C2DC;
+  --text-muted: #7C8EAE;
+
+  --accent-primary: #5B93F8;
+  --accent-primary-hover: #3B82F6;
+  --accent-primary-soft: rgba(91, 147, 248, 0.14);
+  --accent-primary-border: rgba(91, 147, 248, 0.32);
+
+  --accent-crimson: #F43F5E;
+  --accent-crimson-hover: #E11D48;
+  --accent-crimson-soft: rgba(244, 63, 94, 0.16);
+  --accent-crimson-border: rgba(244, 63, 94, 0.34);
+
+  --accent-warm: #F43F5E;
+  --accent-warm-soft: rgba(244, 63, 94, 0.16);
+
+  --danger: #FB7185;
+  --danger-hover: #F43F5E;
+  --danger-soft: rgba(244, 63, 94, 0.16);
+
+  --success: #60A5FA;
+  --success-soft: rgba(96, 165, 250, 0.16);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-sm: 0 6px 16px rgba(0, 0, 0, 0.34);
+  --shadow-md: 0 16px 36px rgba(0, 0, 0, 0.44);
+  --shadow-lg: 0 28px 68px rgba(0, 0, 0, 0.6);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 16px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-code {
-  font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
-    monospace;
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  line-height: 1.5;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+h1, h2, h3, h4 {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--accent-crimson);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

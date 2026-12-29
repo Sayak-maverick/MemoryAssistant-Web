@@ -1,137 +1,200 @@
-/**
- * ItemCard.tsx - Reusable card component to display a single item
- *
- * This is a React COMPONENT - a function that returns JSX.
- * Similar to ItemCard.kt in Android, but using React/JSX.
- *
- * Components are the building blocks of React apps.
- */
-
 import React from 'react';
 import { Item } from '../../types/item.types';
+import {
+  CATEGORY_VISUALS,
+  formatRelativeTime,
+  inferCategory,
+} from '../../utils/itemHelpers';
+import {
+  CategoryIcon,
+  ClockIcon,
+  MapPinIcon,
+  MicIcon,
+  PinIcon,
+} from '../Icons/Icons';
 import './ItemCard.css';
 
-/**
- * Props (Properties) - Data passed to the component
- *
- * In React, we use "props" to pass data to components.
- * Similar to function parameters in Kotlin.
- *
- * TypeScript interface ensures we pass the right data!
- */
 interface ItemCardProps {
-  item: Item;              // The item to display
-  onClick?: () => void;    // Optional click handler (? means optional)
+  item: Item;
+  viewMode: 'grid' | 'list';
+  theme: 'light' | 'dark';
+  onOpen: () => void;
+  onTogglePin: (e: React.MouseEvent) => void;
 }
 
-/**
- * ItemCard Component
- *
- * This is a FUNCTIONAL COMPONENT - just a function that returns JSX.
- *
- * @param props - The props object with item and onClick
- * @returns JSX element (looks like HTML, but it's JavaScript)
- */
-const ItemCard: React.FC<ItemCardProps> = ({ item, onClick }) => {
-  /**
-   * Destructuring - Extract properties from the props object
-   * { item, onClick } is shorthand for:
-   * const item = props.item;
-   * const onClick = props.onClick;
-   */
+const ItemCard: React.FC<ItemCardProps> = ({
+  item,
+  viewMode,
+  theme,
+  onOpen,
+  onTogglePin,
+}) => {
+  const category = item.category || inferCategory(item.name, item.labels);
+  const visual = CATEGORY_VISUALS[category];
+  const timestamp = item.updatedAt || item.createdAt;
+  const tileBg = theme === 'dark' ? visual.bgDark : visual.bgLight;
+  const tileFg = theme === 'dark' ? visual.fgDark : visual.fgLight;
 
-  return (
-    <div className="item-card" onClick={onClick}>
-      {/* Icon/Emoji Circle OR Image */}
-      {item.imageUrl ? (
-        <div className="item-card-image">
-          <img src={item.imageUrl} alt={item.name} />
+  if (viewMode === 'list') {
+    return (
+      <article
+        className={`item-row ${item.isPinned ? 'is-pinned' : ''}`}
+        onClick={onOpen}
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onOpen();
+          }
+        }}
+      >
+        <div
+          className="item-row-thumb"
+          style={!item.imageUrl ? { background: tileBg, color: tileFg } : undefined}
+        >
+          {item.imageUrl ? (
+            <img src={item.imageUrl} alt={item.name} />
+          ) : (
+            <CategoryIcon category={category} size={22} />
+          )}
         </div>
-      ) : (
-        <div className="item-card-icon">
-          <span className="item-emoji">{getEmojiForItem(item.name)}</span>
-        </div>
-      )}
 
-      {/* Content */}
-      <div className="item-card-content">
-        {/* Name */}
-        <h3 className="item-card-name">{item.name}</h3>
+        <div className="item-row-body">
+          <div className="item-row-top">
+            <h3 className="item-card-title">{item.name}</h3>
+            {item.locationName && (
+              <span className="item-location-pill">
+                <MapPinIcon size={13} />
+                <span>{item.locationName}</span>
+              </span>
+            )}
+          </div>
 
-        {/* Description (conditional rendering) */}
-        {item.description && (
-          <p className="item-card-description">{item.description}</p>
-        )}
+          {(item.description || item.audioTranscription) && (
+            <p className="item-card-desc">
+              {item.description || `“${item.audioTranscription}”`}
+            </p>
+          )}
 
-        {/* Timestamp */}
-        <p className="item-card-timestamp">{formatTimestamp(item.createdAt)}</p>
-
-        {/* Labels/Tags */}
-        {item.labels.length > 0 && (
-          <div className="item-card-labels">
-            {item.labels.slice(0, 3).map((label, index) => (
-              <span key={index} className="label-chip">
+          <div className="item-row-meta">
+            {item.audioUrl && (
+              <span className="item-media-chip">
+                <MicIcon size={12} /> Voice note
+              </span>
+            )}
+            {item.labels.slice(0, 3).map((label) => (
+              <span key={label} className="item-tag-chip">
                 {label}
               </span>
             ))}
           </div>
+        </div>
+
+        <div className="item-row-right">
+          <button
+            type="button"
+            className={`item-pin-btn ${item.isPinned ? 'active' : ''}`}
+            onClick={onTogglePin}
+            aria-label={item.isPinned ? `Unpin ${item.name}` : `Pin ${item.name}`}
+            title={item.isPinned ? 'Pinned essential' : 'Pin to top'}
+          >
+            <PinIcon size={16} filled={Boolean(item.isPinned)} />
+          </button>
+          <span className="item-time">
+            <ClockIcon size={12} />
+            {formatRelativeTime(timestamp)}
+          </span>
+        </div>
+      </article>
+    );
+  }
+
+  return (
+    <article
+      className={`item-card ${item.isPinned ? 'is-pinned' : ''}`}
+      onClick={onOpen}
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
+    >
+      <div
+        className={`item-card-media ${item.imageUrl ? 'has-photo' : ''}`}
+        style={!item.imageUrl ? { background: tileBg, color: tileFg } : undefined}
+      >
+        {item.imageUrl ? (
+          <img src={item.imageUrl} alt={item.name} loading="lazy" />
+        ) : (
+          <div className="item-card-art">
+            <div className="item-art-circle">
+              <CategoryIcon category={category} size={30} />
+            </div>
+            <span className="item-art-label">{visual.label}</span>
+          </div>
         )}
+
+        <div className="item-media-overlay">
+          <div className="item-media-badges">
+            {item.audioUrl && (
+              <span className="media-pill" title="Includes voice note">
+                <MicIcon size={12} /> Voice
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            className={`item-pin-btn floating ${item.isPinned ? 'active' : ''}`}
+            onClick={onTogglePin}
+            aria-label={item.isPinned ? `Unpin ${item.name}` : `Pin ${item.name}`}
+            title={item.isPinned ? 'Pinned essential' : 'Pin to top'}
+          >
+            <PinIcon size={15} filled={Boolean(item.isPinned)} />
+          </button>
+        </div>
       </div>
-    </div>
+
+      <div className="item-card-body">
+        <div className="item-card-head">
+          <h3 className="item-card-title">{item.name}</h3>
+        </div>
+
+        {item.locationName ? (
+          <div className="item-location-pill">
+            <MapPinIcon size={13} />
+            <span>{item.locationName}</span>
+          </div>
+        ) : (
+          <div className="item-location-muted">No spot recorded yet</div>
+        )}
+
+        {(item.description || item.audioTranscription) && (
+          <p className="item-card-desc">
+            {item.description || `“${item.audioTranscription}”`}
+          </p>
+        )}
+
+        <div className="item-card-footer">
+          <div className="item-card-tags">
+            {item.labels.slice(0, 3).map((label) => (
+              <span key={label} className="item-tag-chip">
+                {label}
+              </span>
+            ))}
+            {item.labels.length > 3 && (
+              <span className="item-tag-more">+{item.labels.length - 3}</span>
+            )}
+          </div>
+          <span className="item-time">
+            <ClockIcon size={12} />
+            {formatRelativeTime(timestamp)}
+          </span>
+        </div>
+      </div>
+    </article>
   );
 };
 
-/**
- * Helper function: Get emoji based on item name
- * Same logic as Android version!
- */
-function getEmojiForItem(name: string): string {
-  const lowerName = name.toLowerCase();
-
-  if (lowerName.includes('key')) return '🔑';
-  if (lowerName.includes('wallet')) return '💼';
-  if (lowerName.includes('phone')) return '📱';
-  if (lowerName.includes('glass')) return '👓';
-  if (lowerName.includes('watch')) return '⌚';
-  if (lowerName.includes('bag')) return '🎒';
-  if (lowerName.includes('book')) return '📚';
-  if (lowerName.includes('headphone')) return '🎧';
-
-  return '📦';  // Default box emoji
-}
-
-/**
- * Helper function: Format timestamp to readable string
- * Converts milliseconds to "2 hours ago" or "Jan 5, 2:30 PM"
- */
-function formatTimestamp(timestamp: number): string {
-  const now = Date.now();
-  const diff = now - timestamp;
-
-  // Less than 1 minute
-  if (diff < 60000) return 'Just now';
-
-  // Less than 1 hour
-  if (diff < 3600000) {
-    const minutes = Math.floor(diff / 60000);
-    return `${minutes} min ago`;
-  }
-
-  // Less than 1 day
-  if (diff < 86400000) {
-    const hours = Math.floor(diff / 3600000);
-    return `${hours} hours ago`;
-  }
-
-  // More than 1 day - show date and time
-  const date = new Date(timestamp);
-  return date.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit'
-  });
-}
-
-// Export the component so other files can use it
 export default ItemCard;
