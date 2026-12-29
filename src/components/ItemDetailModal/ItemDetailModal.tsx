@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Item } from '../../types/item.types';
 import {
   CATEGORY_VISUALS,
@@ -44,6 +44,16 @@ const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
   const [customSpot, setCustomSpot] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  // Reset transient UI state whenever the active item changes or modal closes
+  useEffect(() => {
+    setShowMovePicker(false);
+    setCustomSpot('');
+    setConfirmDelete(false);
+    setIsBusy(false);
+    setActionError(null);
+  }, [item?.id]);
 
   if (!item) return null;
 
@@ -60,30 +70,45 @@ const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
 
   const handleSpotSave = async (spot: string) => {
     const trimmed = spot.trim();
-    if (!trimmed) return;
+    if (!trimmed || isBusy) return;
     setIsBusy(true);
+    setActionError(null);
     try {
       await onQuickMove(item, trimmed);
       setCustomSpot('');
       setShowMovePicker(false);
+    } catch (error) {
+      console.error('Failed to update spot:', error);
+      setActionError('Could not update location. Please try again.');
     } finally {
       setIsBusy(false);
     }
   };
 
   const handleConfirmDelete = async () => {
+    if (isBusy) return;
     setIsBusy(true);
+    setActionError(null);
     try {
       await onDelete(item);
       setConfirmDelete(false);
       onClose();
+    } catch (error) {
+      console.error('Failed to delete item:', error);
+      setActionError('Could not delete item. Please try again.');
     } finally {
       setIsBusy(false);
     }
   };
 
   return (
-    <div className="detail-overlay" onClick={onClose} role="dialog" aria-modal="true" aria-label={item.name}>
+    <div
+      className="detail-overlay"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={item.name}
+    >
       <div className="detail-sheet" onClick={(e) => e.stopPropagation()}>
         {/* Visual Banner */}
         <div
@@ -105,7 +130,8 @@ const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
             <button
               type="button"
               className={`detail-pill-btn ${item.isPinned ? 'pinned' : ''}`}
-              onClick={() => onTogglePin(item)}
+              onClick={() => void onTogglePin(item)}
+              disabled={isBusy}
             >
               <PinIcon size={15} filled={Boolean(item.isPinned)} />
               <span>{item.isPinned ? 'Pinned' : 'Pin'}</span>
@@ -124,6 +150,12 @@ const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
 
         {/* Content */}
         <div className="detail-content">
+          {actionError && (
+            <div className="modal-error-banner" role="alert">
+              {actionError}
+            </div>
+          )}
+
           <div className="detail-title-row">
             <h2>{item.name}</h2>
             <span className="detail-timestamp" title={formatFullDateTime(updatedTime)}>
@@ -174,7 +206,7 @@ const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
                       type="button"
                       className="quick-spot-chip"
                       disabled={isBusy}
-                      onClick={() => handleSpotSave(spot)}
+                      onClick={() => void handleSpotSave(spot)}
                     >
                       {spot}
                     </button>
@@ -184,7 +216,7 @@ const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
                   className="quick-move-form"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    handleSpotSave(customSpot);
+                    void handleSpotSave(customSpot);
                   }}
                 >
                   <input
@@ -250,7 +282,7 @@ const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
                 <button
                   type="button"
                   className="btn-danger"
-                  onClick={handleConfirmDelete}
+                  onClick={() => void handleConfirmDelete()}
                   disabled={isBusy}
                 >
                   {isBusy ? 'Deleting...' : 'Yes, Delete'}
@@ -263,6 +295,7 @@ const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
                 type="button"
                 className="btn-danger-ghost"
                 onClick={() => setConfirmDelete(true)}
+                disabled={isBusy}
               >
                 <TrashIcon size={15} /> Delete
               </button>

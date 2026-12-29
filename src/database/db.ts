@@ -1,6 +1,7 @@
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
 import { Item } from '../types/item.types';
 import { syncItemToCloud, deleteItemFromCloud } from '../services/firestoreService';
+import { generateId } from '../utils/itemHelpers';
 
 interface MemoryAssistantDB extends DBSchema {
   items: {
@@ -15,6 +16,9 @@ interface MemoryAssistantDB extends DBSchema {
 
 const DB_NAME = 'memory-assistant-db';
 const DB_VERSION = 1;
+
+// Track IDs deleted locally in this session so stale cloud snapshots cannot resurrect them
+const locallyDeletedIds = new Set<string>();
 
 export async function initDB(): Promise<IDBPDatabase<MemoryAssistantDB>> {
   return openDB<MemoryAssistantDB>(DB_NAME, DB_VERSION, {
@@ -50,14 +54,24 @@ export async function getItemById(id: string): Promise<Item | undefined> {
   return db.get('items', id);
 }
 
-export async function addItem(item: Item): Promise<void> {
+/**
+ * Add a new item to IndexedDB immediately and sync to Firestore in the background.
+ * Never blocks the UI waiting on remote cloud writes.
+ */
+export async function addItem(item: Item): Promise<Item> {
   const db = await getDB();
+  const now = Date.now();
   const enriched: Item = {
     ...item,
-    updatedAt: item.updatedAt ?? Date.now(),
+    createdAt: item.createdAt || now,
+    updatedAt: item.updatedAt ?? now,
   };
+  locallyDeletedIds.delete(enriched.id);
   await db.put('items', enriched);
-  await syncItemToCloud(enriched);
+
+  // Fire-and-forget cloud sync so UI never hangs
+  void syncItemToCloud(enriched);
+  return enriched;
 }
 
 export async function addItems(items: Item[]): Promise<void> {
@@ -68,21 +82,54 @@ export async function addItems(items: Item[]): Promise<void> {
 }
 
 /**
- * Persist items pulled from Firestore without re-triggering cloud uploads.
+ * Merge cloud items using Last-Write-Wins so stale cloud docs never overwrite newer local edits
+ * and locally deleted items are not resurrected.
  */
-export async function upsertItemsFromCloud(items: Item[]): Promise<void> {
-  if (items.length === 0) return;
-  await addItems(items);
+export async function mergeItemsFromCloud(
+  upserted: Item[],
+  removedIds: string[] = []
+): Promise<boolean> {
+  const db = await getDB();
+  let changed = false;
+
+  for (const cloudItem of upserted) {
+    if (locallyDeletedIds.has(cloudItem.id)) continue;
+    const local = await db.get('items', cloudItem.id);
+    const cloudTs = cloudItem.updatedAt ?? cloudItem.createdAt ?? 0;
+    const localTs = local ? (local.updatedAt ?? local.createdAt ?? 0) : -1;
+
+    if (!local || cloudTs > localTs) {
+      await db.put('items', cloudItem);
+      changed = true;
+    }
+  }
+
+  for (const id of removedIds) {
+    const existing = await db.get('items', id);
+    if (existing) {
+      await db.delete('items', id);
+      changed = true;
+    }
+  }
+
+  return changed;
 }
 
-export async function updateItem(item: Item): Promise<void> {
+/**
+ * Update an existing item in IndexedDB immediately and sync to Firestore in the background.
+ */
+export async function updateItem(item: Item): Promise<Item> {
   const db = await getDB();
   const enriched: Item = {
     ...item,
     updatedAt: Date.now(),
   };
+  locallyDeletedIds.delete(enriched.id);
   await db.put('items', enriched);
-  await syncItemToCloud(enriched);
+
+  // Fire-and-forget cloud sync so UI never hangs
+  void syncItemToCloud(enriched);
+  return enriched;
 }
 
 export async function togglePinItem(id: string): Promise<Item | undefined> {
@@ -93,14 +140,19 @@ export async function togglePinItem(id: string): Promise<Item | undefined> {
     isPinned: !existing.isPinned,
     updatedAt: Date.now(),
   };
-  await updateItem(updated);
-  return updated;
+  return updateItem(updated);
 }
 
+/**
+ * Delete an item from IndexedDB immediately and delete from Firestore in the background.
+ */
 export async function deleteItem(id: string): Promise<void> {
   const db = await getDB();
+  locallyDeletedIds.add(id);
   await db.delete('items', id);
-  await deleteItemFromCloud(id);
+
+  // Fire-and-forget cloud delete so UI never hangs
+  void deleteItemFromCloud(id);
 }
 
 export async function deleteAllItems(): Promise<void> {
@@ -131,7 +183,7 @@ export async function insertDummyData(): Promise<void> {
 
   const dummyItems: Item[] = [
     {
-      id: crypto.randomUUID(),
+      id: generateId(),
       name: 'Car Keys',
       description: 'Toyota key fob with the red leather keychain and small flashlight.',
       locationName: 'Entryway bowl near front door',
@@ -142,7 +194,7 @@ export async function insertDummyData(): Promise<void> {
       category: 'keys',
     },
     {
-      id: crypto.randomUUID(),
+      id: generateId(),
       name: 'Everyday Wallet',
       description: 'Brown leather bifold with driver license and primary credit cards.',
       locationName: 'Bedroom nightstand — top tray',
@@ -153,7 +205,7 @@ export async function insertDummyData(): Promise<void> {
       category: 'wallet',
     },
     {
-      id: crypto.randomUUID(),
+      id: generateId(),
       name: 'Reading Glasses',
       description: 'Matte black tortoiseshell frames inside the soft gray case.',
       locationName: 'Living room side table next to lamp',
@@ -163,7 +215,7 @@ export async function insertDummyData(): Promise<void> {
       category: 'glasses',
     },
     {
-      id: crypto.randomUUID(),
+      id: generateId(),
       name: 'Passport & Travel Folder',
       description: 'Blue zippered pouch with passport, Global Entry card, and boarding copies.',
       locationName: 'Home office desk — locked bottom drawer',
@@ -174,7 +226,7 @@ export async function insertDummyData(): Promise<void> {
       category: 'documents',
     },
     {
-      id: crypto.randomUUID(),
+      id: generateId(),
       name: 'Sony Wireless Headphones',
       description: 'Black over-ear noise cancelling headphones with USB-C cable in case.',
       locationName: 'Backpack — front padded sleeve',
@@ -184,7 +236,7 @@ export async function insertDummyData(): Promise<void> {
       category: 'electronics',
     },
     {
-      id: crypto.randomUUID(),
+      id: generateId(),
       name: 'Spare House Keys',
       description: 'Duplicate front & back door keys with a bright blue silicone tag.',
       locationName: 'Kitchen junk drawer — back right divider',
@@ -194,7 +246,7 @@ export async function insertDummyData(): Promise<void> {
       category: 'keys',
     },
     {
-      id: crypto.randomUUID(),
+      id: generateId(),
       name: 'Office Access Badge',
       description: 'Building security badge on dark navy lanyard.',
       locationName: 'Hallway coat hook — inside jacket pocket',
@@ -204,7 +256,7 @@ export async function insertDummyData(): Promise<void> {
       category: 'wallet',
     },
     {
-      id: crypto.randomUUID(),
+      id: generateId(),
       name: 'Daily Vitamins & Organizer',
       description: 'Weekly morning pill organizer and vitamin D bottle.',
       locationName: 'Kitchen counter beside coffee maker',

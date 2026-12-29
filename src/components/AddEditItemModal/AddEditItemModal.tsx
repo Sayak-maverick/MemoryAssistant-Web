@@ -4,14 +4,17 @@ import { addItem, updateItem, deleteItem, getItemById } from '../../database/db'
 import { detectLabels, suggestItemName } from '../../services/visionService';
 import { AudioRecorder, transcribeAudio } from '../../services/audioService';
 import { getCurrentLocation, isGeolocationSupported } from '../../services/locationService';
+import { compressImageFile } from '../../utils/imageUtils';
 import {
   QUICK_LABELS,
   QUICK_LOCATIONS,
   formatDuration,
+  generateId,
   inferCategory,
 } from '../../utils/itemHelpers';
 import {
   CameraIcon,
+  CheckIcon,
   CloseIcon,
   MapPinIcon,
   MicIcon,
@@ -26,13 +29,15 @@ import './AddEditItemModal.css';
 interface AddEditItemModalProps {
   isOpen: boolean;
   itemId?: string;
+  initialItem?: Item;
   onClose: () => void;
-  onSaved: (message: string) => void;
+  onSaved: (message: string) => void | Promise<void>;
 }
 
 const AddEditItemModal: React.FC<AddEditItemModalProps> = ({
   isOpen,
   itemId,
+  initialItem,
   onClose,
   onSaved,
 }) => {
@@ -78,43 +83,72 @@ const AddEditItemModal: React.FC<AddEditItemModalProps> = ({
   }, [isRecording]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      audioRecorderRef.current?.cancelRecording();
+      setIsRecording(false);
+      setIsLoading(false);
+      setIsTranscribing(false);
+      setIsDetectingLabels(false);
+      setIsFetchingLocation(false);
+      setShowDeleteDialog(false);
+      setFormError(null);
+      return;
+    }
 
+    let cancelled = false;
+
+    // Reset ALL transient states cleanly every time the modal opens
+    setIsLoading(false);
+    setIsRecording(false);
+    setIsTranscribing(false);
+    setIsDetectingLabels(false);
+    setIsFetchingLocation(false);
     setFormError(null);
     setShowDeleteDialog(false);
+    setSuggestedLabels([]);
+    setLabelInput('');
+
+    const hydrateFromItem = (item: Item) => {
+      setName(item.name);
+      setDescription(item.description || '');
+      setLabelsList(Array.isArray(item.labels) ? [...item.labels] : []);
+      setIsPinned(Boolean(item.isPinned));
+      setImageUrl(item.imageUrl);
+      setAudioUrl(item.audioUrl);
+      setAudioTranscription(item.audioTranscription || '');
+      setLatitude(item.latitude);
+      setLongitude(item.longitude);
+      setLocationName(item.locationName || '');
+    };
 
     if (itemId) {
-      getItemById(itemId).then((item) => {
-        if (item) {
-          setName(item.name);
-          setDescription(item.description || '');
-          setLabelsList(item.labels || []);
-          setLabelInput('');
-          setIsPinned(Boolean(item.isPinned));
-          setImageUrl(item.imageUrl);
-          setSuggestedLabels([]);
-          setAudioUrl(item.audioUrl);
-          setAudioTranscription(item.audioTranscription || '');
-          setLatitude(item.latitude);
-          setLongitude(item.longitude);
-          setLocationName(item.locationName || '');
-        }
-      });
+      // Synchronous hydration from parent state avoids blank-form flash
+      if (initialItem && initialItem.id === itemId) {
+        hydrateFromItem(initialItem);
+      } else {
+        getItemById(itemId).then((item) => {
+          if (!cancelled && item) {
+            hydrateFromItem(item);
+          }
+        });
+      }
     } else {
       setName('');
       setDescription('');
       setLabelsList([]);
-      setLabelInput('');
       setIsPinned(false);
       setImageUrl(undefined);
-      setSuggestedLabels([]);
       setAudioUrl(undefined);
       setAudioTranscription('');
       setLatitude(undefined);
       setLongitude(undefined);
       setLocationName('');
     }
-  }, [isOpen, itemId]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, itemId, initialItem]);
 
   useEffect(() => {
     return () => {
@@ -144,16 +178,15 @@ const AddEditItemModal: React.FC<AddEditItemModalProps> = ({
     }
   };
 
-  const processImageFile = (file: File) => {
+  const processImageFile = async (file: File) => {
     if (!file.type.startsWith('image/')) {
       setFormError('Please select a valid image file (PNG, JPG, WebP).');
       return;
     }
 
     setFormError(null);
-    const reader = new FileReader();
-    reader.onloadend = async () => {
-      const dataUrl = reader.result as string;
+    try {
+      const dataUrl = await compressImageFile(file);
       setImageUrl(dataUrl);
 
       setIsDetectingLabels(true);
@@ -161,26 +194,32 @@ const AddEditItemModal: React.FC<AddEditItemModalProps> = ({
         const detectedLabels = await detectLabels(dataUrl);
         setSuggestedLabels(detectedLabels);
 
-        if (!name.trim() && detectedLabels.length > 0) {
-          setName(suggestItemName(detectedLabels));
-        }
+        setName((prevName) =>
+          !prevName.trim() && detectedLabels.length > 0 ? suggestItemName(detectedLabels) : prevName
+        );
 
-        if (labelsList.length === 0 && detectedLabels.length > 0) {
-          setLabelsList(detectedLabels.slice(0, 4));
-        }
+        setLabelsList((prevLabels) =>
+          prevLabels.length === 0 && detectedLabels.length > 0
+            ? detectedLabels.slice(0, 4)
+            : prevLabels
+        );
       } catch (error) {
-        console.error('Failed to detect labels:', error);
+        console.warn('AI label detection unavailable:', error);
       } finally {
         setIsDetectingLabels(false);
       }
-    };
-    reader.readAsDataURL(file);
+    } catch (error) {
+      console.error('Failed to process image:', error);
+      setFormError('Could not load that image. Please try another photo.');
+    }
   };
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    // Reset input value so picking the same file again triggers onChange
+    e.target.value = '';
     if (file) {
-      processImageFile(file);
+      void processImageFile(file);
     }
   };
 
@@ -189,7 +228,7 @@ const AddEditItemModal: React.FC<AddEditItemModalProps> = ({
     setIsDraggingPhoto(false);
     const file = e.dataTransfer.files?.[0];
     if (file) {
-      processImageFile(file);
+      void processImageFile(file);
     }
   };
 
@@ -219,10 +258,11 @@ const AddEditItemModal: React.FC<AddEditItemModalProps> = ({
       if (transcription) {
         setAudioTranscription(transcription);
       }
-      setIsTranscribing(false);
     } catch (error) {
       console.error('Failed to stop recording:', error);
       setIsRecording(false);
+      setFormError('Voice recording could not be saved. Please try again.');
+    } finally {
       setIsTranscribing(false);
     }
   };
@@ -258,6 +298,7 @@ const AddEditItemModal: React.FC<AddEditItemModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading) return;
     setFormError(null);
 
     const trimmedName = name.trim();
@@ -267,40 +308,40 @@ const AddEditItemModal: React.FC<AddEditItemModalProps> = ({
     }
 
     const pendingLabel = labelInput.trim().toLowerCase();
-    const finalLabels = pendingLabel && !labelsList.includes(pendingLabel)
-      ? [...labelsList, pendingLabel]
-      : labelsList;
+    const finalLabels =
+      pendingLabel && !labelsList.includes(pendingLabel)
+        ? [...labelsList, pendingLabel]
+        : labelsList;
 
     setIsLoading(true);
     try {
       const trimmedLocation = locationName.trim() || undefined;
       const inferredCategory = inferCategory(trimmedName, finalLabels);
+      const now = Date.now();
 
       if (isEditMode && itemId) {
-        const existingItem = await getItemById(itemId);
-        if (existingItem) {
-          const updatedItem: Item = {
-            ...existingItem,
-            name: trimmedName,
-            description: description.trim() || undefined,
-            labels: finalLabels,
-            imageUrl,
-            audioUrl,
-            audioTranscription: audioTranscription.trim() || undefined,
-            latitude,
-            longitude,
-            locationName: trimmedLocation,
-            isPinned,
-            category: inferredCategory,
-            updatedAt: Date.now(),
-          };
-          await updateItem(updatedItem);
-        }
-        onSaved(`Updated “${trimmedName}”`);
+        const existingItem = (await getItemById(itemId)) || initialItem;
+        const updatedItem: Item = {
+          id: itemId,
+          createdAt: existingItem?.createdAt ?? now,
+          name: trimmedName,
+          description: description.trim() || undefined,
+          labels: finalLabels,
+          imageUrl,
+          audioUrl,
+          audioTranscription: audioTranscription.trim() || undefined,
+          latitude,
+          longitude,
+          locationName: trimmedLocation,
+          isPinned,
+          category: inferredCategory,
+          updatedAt: now,
+        };
+        await updateItem(updatedItem);
+        await onSaved(`Updated “${trimmedName}”`);
       } else {
-        const now = Date.now();
         const newItem: Item = {
-          id: crypto.randomUUID(),
+          id: generateId(),
           name: trimmedName,
           description: description.trim() || undefined,
           createdAt: now,
@@ -316,31 +357,30 @@ const AddEditItemModal: React.FC<AddEditItemModalProps> = ({
           category: inferredCategory,
         };
         await addItem(newItem);
-        onSaved(`Remembered “${trimmedName}”`);
+        await onSaved(`Remembered “${trimmedName}”`);
       }
-
-      setIsLoading(false);
       onClose();
     } catch (error) {
       console.error('Error saving item:', error);
-      setIsLoading(false);
       setFormError('Failed to save item. Please try again.');
+    } finally {
+      setIsLoading(false);
     }
   };
 
   const handleDelete = async () => {
-    if (!itemId) return;
+    if (!itemId || isLoading) return;
     setIsLoading(true);
     try {
       await deleteItem(itemId);
-      setIsLoading(false);
       setShowDeleteDialog(false);
-      onSaved(`Removed “${name || 'item'}”`);
+      await onSaved(`Removed “${name || 'item'}”`);
       onClose();
     } catch (error) {
       console.error('Error deleting item:', error);
-      setIsLoading(false);
       setFormError('Failed to delete item.');
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -348,7 +388,13 @@ const AddEditItemModal: React.FC<AddEditItemModalProps> = ({
 
   return (
     <>
-      <div className="modal-overlay" onClick={onClose} role="dialog" aria-modal="true" aria-label={isEditMode ? 'Edit Item' : 'Remember New Item'}>
+      <div
+        className="modal-overlay"
+        onClick={onClose}
+        role="dialog"
+        aria-modal="true"
+        aria-label={isEditMode ? 'Edit Item' : 'Remember New Item'}
+      >
         <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
           <div className="modal-header">
             <div>
@@ -543,7 +589,7 @@ const AddEditItemModal: React.FC<AddEditItemModalProps> = ({
                     <CameraIcon size={22} />
                   </span>
                   <strong>Drop a photo here or click to upload</strong>
-                  <span>AI automatically suggests item names and labels</span>
+                  <span>Auto-compressed &amp; tagged with AI</span>
                 </div>
               )}
 
@@ -655,7 +701,9 @@ const AddEditItemModal: React.FC<AddEditItemModalProps> = ({
                       setLabelInput('');
                     }
                   }}
-                  placeholder={labelsList.length === 0 ? 'Type a tag and press Enter...' : 'Add tag...'}
+                  placeholder={
+                    labelsList.length === 0 ? 'Type a tag and press Enter...' : 'Add tag...'
+                  }
                   disabled={isLoading}
                 />
               </div>
@@ -704,7 +752,7 @@ const AddEditItemModal: React.FC<AddEditItemModalProps> = ({
                   className="modal-save-btn"
                   disabled={isLoading || !name.trim()}
                 >
-                  <PlusIcon size={16} />
+                  {isEditMode ? <CheckIcon size={16} /> : <PlusIcon size={16} />}
                   <span>
                     {isLoading ? 'Saving...' : isEditMode ? 'Save Changes' : 'Remember Item'}
                   </span>

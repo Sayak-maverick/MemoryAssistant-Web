@@ -28,8 +28,11 @@ import {
   getCurrentUser,
 } from './services/auth.service';
 import {
+  CloudSyncStatus,
   listenToCloudChanges,
   documentToItem,
+  onSyncStatusChange,
+  resetCloudSyncState,
 } from './services/firestoreService';
 import {
   getAllItems,
@@ -37,7 +40,7 @@ import {
   deleteItem,
   togglePinItem,
   updateItem,
-  upsertItemsFromCloud,
+  mergeItemsFromCloud,
 } from './database/db';
 import { getGreeting, matchesSearch } from './utils/itemHelpers';
 import './App.css';
@@ -45,6 +48,8 @@ import './App.css';
 type FilterPreset = 'all' | 'pinned' | 'located' | 'voice' | 'photo';
 type SortOption = 'recent' | 'pinned' | 'az';
 type ViewMode = 'grid' | 'list';
+
+const SEEDED_STORAGE_KEY = 'memory-assistant-seeded-v1';
 
 function getInitialTheme(): 'light' | 'dark' {
   try {
@@ -61,6 +66,22 @@ function getInitialLocalMode(): boolean {
     return localStorage.getItem('memory-assistant-local-mode') === 'true';
   } catch {
     return false;
+  }
+}
+
+function hasAlreadySeeded(): boolean {
+  try {
+    return localStorage.getItem(SEEDED_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function markSeeded(): void {
+  try {
+    localStorage.setItem(SEEDED_STORAGE_KEY, 'true');
+  } catch {
+    // Ignore
   }
 }
 
@@ -83,6 +104,7 @@ function App() {
     const unsubscribe = onAuthStateChange((user) => {
       setIsLoggedIn(user !== null);
       setUserEmail(user?.email || null);
+      resetCloudSyncState();
       if (user) {
         setIsLocalMode(false);
         try {
@@ -135,7 +157,7 @@ function App() {
 
   return (
     <HomeScreen
-      isCloudSynced={isLoggedIn}
+      isAuthenticated={isLoggedIn}
       userEmail={userEmail}
       theme={theme}
       onToggleTheme={toggleTheme}
@@ -145,7 +167,7 @@ function App() {
 }
 
 interface HomeScreenProps {
-  isCloudSynced: boolean;
+  isAuthenticated: boolean;
   userEmail: string | null;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
@@ -153,7 +175,7 @@ interface HomeScreenProps {
 }
 
 function HomeScreen({
-  isCloudSynced,
+  isAuthenticated,
   userEmail,
   theme,
   onToggleTheme,
@@ -170,6 +192,10 @@ function HomeScreen({
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [modalState, setModalState] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>(
+    isAuthenticated ? 'syncing' : 'local'
+  );
+  const [syncReason, setSyncReason] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -190,7 +216,15 @@ function HomeScreen({
     setItems(itemsFromDB);
   }, []);
 
-  // Load local items on mount
+  // Subscribe to cloud sync status updates
+  useEffect(() => {
+    return onSyncStatusChange((status, reason) => {
+      setSyncStatus(status);
+      setSyncReason(reason);
+    });
+  }, []);
+
+  // Load local items on mount (seed sample items ONLY once on genuine first visit)
   useEffect(() => {
     let active = true;
     async function loadItems() {
@@ -198,11 +232,13 @@ function HomeScreen({
         const itemsFromDB = await getAllItems();
         if (!active) return;
 
-        if (itemsFromDB.length === 0) {
+        if (itemsFromDB.length === 0 && !hasAlreadySeeded()) {
           await insertDummyData();
+          markSeeded();
           const seeded = await getAllItems();
           if (active) setItems(seeded);
         } else {
+          if (itemsFromDB.length > 0) markSeeded();
           setItems(itemsFromDB);
         }
       } catch (error) {
@@ -217,32 +253,52 @@ function HomeScreen({
     };
   }, []);
 
-  // Subscribe to real-time Firestore updates when signed in
+  // Subscribe to real-time Firestore updates when authenticated (Last-Write-Wins + delete aware)
   useEffect(() => {
-    if (!isCloudSynced) return;
+    if (!isAuthenticated) return;
     const unsubscribe = listenToCloudChanges(async (snapshot) => {
-      if (!snapshot || snapshot.empty) return;
-      const cloudItems: Item[] = [];
-      snapshot.forEach((docSnap) => {
-        const parsed = documentToItem(docSnap.data());
-        if (parsed) cloudItems.push(parsed);
-      });
-      if (cloudItems.length > 0) {
-        await upsertItemsFromCloud(cloudItems);
-        await refreshItems();
+      if (!snapshot) return;
+
+      const upserted: Item[] = [];
+      const removedIds: string[] = [];
+
+      if (typeof snapshot.docChanges === 'function') {
+        snapshot.docChanges().forEach((change) => {
+          if (change.type === 'removed') {
+            removedIds.push(change.doc.id);
+          } else {
+            const parsed = documentToItem(change.doc.data());
+            if (parsed) upserted.push(parsed);
+          }
+        });
+      } else {
+        snapshot.forEach((docSnap) => {
+          const parsed = documentToItem(docSnap.data());
+          if (parsed) upserted.push(parsed);
+        });
+      }
+
+      if (upserted.length > 0 || removedIds.length > 0) {
+        const changed = await mergeItemsFromCloud(upserted, removedIds);
+        if (changed) {
+          await refreshItems();
+        }
       }
     });
     return () => {
       if (unsubscribe) unsubscribe();
     };
-  }, [isCloudSynced, refreshItems]);
+  }, [isAuthenticated, refreshItems]);
 
   // Keyboard shortcuts: "/" focuses search, "Escape" closes modals
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isInputFocused =
-        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT');
 
       if (e.key === '/' && !isInputFocused && !modalState && !selectedItemId) {
         e.preventDefault();
@@ -311,12 +367,20 @@ function HomeScreen({
     [items, selectedItemId]
   );
 
+  const editingItem = useMemo(
+    () => (modalState && modalState !== 'add' ? items.find((i) => i.id === modalState) : undefined),
+    [items, modalState]
+  );
+
   const handleTogglePin = async (item: Item, e?: React.MouseEvent) => {
     e?.stopPropagation();
     const updated = await togglePinItem(item.id);
     await refreshItems();
     if (updated) {
-      pushToast(updated.isPinned ? `Pinned “${updated.name}”` : `Unpinned “${updated.name}”`, 'info');
+      pushToast(
+        updated.isPinned ? `Pinned “${updated.name}”` : `Unpinned “${updated.name}”`,
+        'info'
+      );
     }
   };
 
@@ -344,6 +408,22 @@ function HomeScreen({
     setActiveTag(null);
   };
 
+  const syncBadgeLabel = !isAuthenticated
+    ? 'Local Mode'
+    : syncStatus === 'synced'
+    ? 'Cloud Synced'
+    : syncStatus === 'syncing'
+    ? 'Syncing...'
+    : 'Saved Locally';
+
+  const syncBadgeTitle = !isAuthenticated
+    ? 'Saving locally on this device via IndexedDB'
+    : syncStatus === 'synced'
+    ? `Cloud sync active (${userEmail || 'Signed in'})`
+    : syncReason || 'Changes are saved locally on this device.';
+
+  const isCloudLive = isAuthenticated && syncStatus === 'synced';
+
   return (
     <div className="app-shell">
       {/* Top Navigation */}
@@ -360,16 +440,9 @@ function HomeScreen({
           </div>
 
           <div className="topbar-actions">
-            <div
-              className={`sync-pill ${isCloudSynced ? 'cloud' : 'local'}`}
-              title={
-                isCloudSynced
-                  ? `Cloud sync active (${userEmail || 'Signed in'})`
-                  : 'Saving locally on this device via IndexedDB'
-              }
-            >
-              {isCloudSynced ? <CloudIcon size={14} /> : <CloudOffIcon size={14} />}
-              <span>{isCloudSynced ? 'Cloud Synced' : 'Local Mode'}</span>
+            <div className={`sync-pill ${isCloudLive ? 'cloud' : 'local'}`} title={syncBadgeTitle}>
+              {isCloudLive ? <CloudIcon size={14} /> : <CloudOffIcon size={14} />}
+              <span>{syncBadgeLabel}</span>
             </div>
 
             <button
@@ -382,11 +455,7 @@ function HomeScreen({
               {theme === 'light' ? <MoonIcon size={17} /> : <SunIcon size={17} />}
             </button>
 
-            <button
-              type="button"
-              className="add-item-cta"
-              onClick={() => setModalState('add')}
-            >
+            <button type="button" className="add-item-cta" onClick={() => setModalState('add')}>
               <PlusIcon size={16} />
               <span>Remember Item</span>
             </button>
@@ -395,10 +464,10 @@ function HomeScreen({
               type="button"
               className="account-btn"
               onClick={onExitAuth}
-              title={isCloudSynced ? 'Sign out' : 'Sign in for cloud sync'}
+              title={isAuthenticated ? `Sign out (${userEmail || ''})` : 'Sign in for cloud sync'}
             >
               <LogOutIcon size={15} />
-              <span>{isCloudSynced ? 'Sign Out' : 'Sign In'}</span>
+              <span>{isAuthenticated ? 'Sign Out' : 'Sign In'}</span>
             </button>
           </div>
         </div>
@@ -594,7 +663,7 @@ function HomeScreen({
                 viewMode={viewMode}
                 theme={theme}
                 onOpen={() => setSelectedItemId(item.id)}
-                onTogglePin={(e) => handleTogglePin(item, e)}
+                onTogglePin={(e) => void handleTogglePin(item, e)}
               />
             ))}
           </section>
@@ -629,9 +698,10 @@ function HomeScreen({
       <AddEditItemModal
         isOpen={modalState !== null}
         itemId={modalState === 'add' ? undefined : modalState || undefined}
+        initialItem={editingItem}
         onClose={() => setModalState(null)}
-        onSaved={(message) => {
-          refreshItems();
+        onSaved={async (message) => {
+          await refreshItems();
           setModalState(null);
           pushToast(message);
         }}
