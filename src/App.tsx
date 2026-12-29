@@ -600,6 +600,7 @@ function HomeScreen({
                 className={viewMode === 'grid' ? 'active' : ''}
                 onClick={() => setViewMode('grid')}
                 aria-label="Grid view"
+                aria-pressed={viewMode === 'grid'}
                 title="Grid view"
               >
                 <GridIcon size={15} />
@@ -609,6 +610,7 @@ function HomeScreen({
                 className={viewMode === 'list' ? 'active' : ''}
                 onClick={() => setViewMode('list')}
                 aria-label="List view"
+                aria-pressed={viewMode === 'list'}
                 title="List view"
               >
                 <ListIcon size={15} />

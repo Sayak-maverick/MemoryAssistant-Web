@@ -169,6 +169,7 @@ const AddEditItemModal: React.FC<AddEditItemModalProps> = ({
   const handleLabelKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' || e.key === ',') {
       e.preventDefault();
+      e.stopPropagation();
       if (labelInput.trim()) {
         addLabelChip(labelInput);
         setLabelInput('');
